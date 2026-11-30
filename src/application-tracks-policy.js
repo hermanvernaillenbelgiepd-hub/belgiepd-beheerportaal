@@ -69,13 +69,16 @@ export function canManageTrack(actor,trackId,roster=[]){
    return false;
  if(actor.portalTechnicalMode===true&&actor.profileTechnicalAvailable===true&&
     actor.role==='beheerder')return true;
- if(track.department==='politie'){
-   if(!actor.departments?.includes('politie'))return false;
-   const scoped=roleForDepartment(actor,'politie');
-   return scoped==='officierenkader'&&actor.discordPoliceRank==='officierenkader'||
-     scoped==='korpsleiding'&&
-       (actor.discordPoliceRank==='korpsleiding'||actor.manualCorpsApproved===true);
- }
+ // Verified Police officers/corps may centrally administer opening periods
+ // for all services, but this does NOT grant access to candidate dossiers.
+ const policeScoped=roleForDepartment(actor,'politie');
+ const central=actor.departments?.includes('politie')&&
+   (policeScoped==='officierenkader'&&
+      actor.discordPoliceRank==='officierenkader'||
+    policeScoped==='korpsleiding'&&
+      (actor.discordPoliceRank==='korpsleiding'||actor.manualCorpsApproved===true));
+ if(central)return true;
+ if(track.department==='politie')return false;
  if(track.department==='burger')
    return actor.citizenCouncilVerified===true||verifiedCitizenCorpsReader(actor);
  // Remaining departments are delegated to the existing service-leadership
