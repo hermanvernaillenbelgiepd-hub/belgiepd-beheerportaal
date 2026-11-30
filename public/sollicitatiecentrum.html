@@ -134,13 +134,22 @@ html[data-bpd-theme="light"] :is(.application-note,.application-track){backgroun
 <label class="application-field" for="applicantName">Naam of roleplaynaam (verplicht)</label>
 <input id="applicantName" class="application-text" type="text" minlength="2" maxlength="90" autocomplete="nickname" placeholder="Naam zoals je bij BelgiëPD gekend bent">
 </section>
+<section class="application-form-section" aria-label="Opleidingsbereidheid">
+<h3>2. Verplichte opleiding</h3>
+<p>Ben je bereid om de voor deze functie vereiste opleiding(en) te volgen?</p>
+<div class="application-training" role="radiogroup" aria-label="Bereidheid om opleidingen te volgen">
+<label><input name="trainingWilling" type="radio" value="yes"> JA, ik ben bereid de opleiding te volgen</label>
+<label><input name="trainingWilling" type="radio" value="no"> NEE, ik ben niet bereid de opleiding te volgen</label>
+</div>
+<p id="trainingNotice" class="muted" role="status" aria-live="polite">Opleidingsbereidheid is een verplichte toelatingsvoorwaarde. NEE leidt bij definitieve indiening tot een automatische, gemotiveerde weigering.</p>
+</section>
 <section class="application-form-section" aria-label="Voorkennisquiz">
-<h3>2. Voorkennis en praktijksituaties</h3>
+<h3>3. Voorkennis en praktijksituaties</h3>
 <p class="muted">Beantwoord alle acht vragen. De antwoorden worden na indiening alleen door bevoegde beoordelaars nagekeken. Je ziet geen score, juiste antwoorden of goed/fout-feedback, ook niet achteraf.</p>
 <div id="applicationQuiz" class="application-quiz" aria-live="polite">De vragen worden geladen…</div>
 </section>
 <section class="application-form-section" aria-label="Ervaring">
-<h3>3. Eerdere ervaringen</h3>
+<h3>4. Eerdere ervaringen</h3>
 <label class="application-field" for="experienceLevel">Heb je eerder ervaring opgedaan?</label>
 <select id="experienceLevel" class="application-track">
 <option value="">Kies een antwoord</option>
@@ -151,15 +160,7 @@ html[data-bpd-theme="light"] :is(.application-note,.application-track){backgroun
 <label class="application-field" for="experienceDetails">Vertel eventueel over je eerdere ervaring (vrijblijvend)</label>
 <textarea id="experienceDetails" class="application-note" maxlength="1500" placeholder="Bij welke dienst, wat heb je geleerd, of wat wil je nog leren?"></textarea>
 </section>
-<section class="application-form-section" aria-label="Opleidingsbereidheid">
-<h3>4. Verplichte opleiding</h3>
-<p>Ben je bereid om de voor deze functie vereiste opleiding(en) te volgen?</p>
-<div class="application-training" role="radiogroup" aria-label="Bereidheid om opleidingen te volgen">
-<label><input name="trainingWilling" type="radio" value="yes"> JA, ik ben bereid de opleiding te volgen</label>
-<label><input name="trainingWilling" type="radio" value="no"> NEE, ik ben niet bereid de opleiding te volgen</label>
-</div>
-<p id="trainingNotice" class="muted" role="status" aria-live="polite">Opleidingsbereidheid is een verplichte toelatingsvoorwaarde. NEE leidt bij definitieve indiening tot een automatische, gemotiveerde weigering.</p>
-</section>
+
 <section class="application-form-section" aria-label="Motivatie">
 <h3>5. Motivatie</h3>
 <label class="application-field" for="applicationMotivation">Waarom wil je deze hulpdienst versterken? (40–3000 tekens)</label>
@@ -244,6 +245,11 @@ function renderApplicationQuiz(){
 }
 function refreshTrainingNotice(){
  const no=document.querySelector('input[name="trainingWilling"]:checked')?.value==='no';
+ for(const name of ['Voorkennisquiz','Ervaring','Motivatie']){
+  const section=document.querySelector('.application-form-section[aria-label="'+name+'"]');
+  if(section)section.hidden=no;
+ }
+ $('applicationSubmit').textContent=no?'Automatische weigering bevestigen':'Aanvraag indienen';
  $('trainingNotice').className=no?'application-warning':'muted';
  $('trainingNotice').textContent=no?
   'Je koos NEE. Bij definitieve indiening wordt de sollicitatie automatisch geweigerd en wordt de reden geregistreerd. Je kunt je antwoord nog wijzigen.':
@@ -436,27 +442,31 @@ async function submitApplication(){
  const strengths=$('applicationStrengths').value.trim();
  const willingness=document.querySelector('input[name="trainingWilling"]:checked')?.value;
  const answers=quizAnswersByDept[selectedDept]||{};
- if(!quizBanks[selectedDept]||quizBanks[selectedDept].length!==8||
-  Object.keys(answers).length!==8){
-  $('applicationAvailability').textContent='Beantwoord eerst alle acht quizvragen.';
+ if(applicantName.length<2||applicantName.length>90||!['yes','no'].includes(willingness)){
+  $('applicationAvailability').textContent='Vul een naam in en kies JA of NEE voor de verplichte opleiding.';
   return;
  }
- if(applicantName.length<2||applicantName.length>90||!['none','limited','experienced'].includes(experienceLevel)||
-  !['yes','no'].includes(willingness)){
-  $('applicationAvailability').textContent='Vul je naam en ervaringsniveau in en kies JA of NEE voor de verplichte opleiding.';
-  return;
+ if(willingness==='yes'){
+  if(!quizBanks[selectedDept]||quizBanks[selectedDept].length!==8||
+    Object.keys(answers).length!==8){
+   $('applicationAvailability').textContent='Beantwoord eerst alle acht quizvragen.';return;
+  }
+  if(!['none','limited','experienced'].includes(experienceLevel)||
+    !applicationDepts.includes(selectedDept)||motivation.length<40||motivation.length>3000){
+   $('applicationAvailability').textContent='Vul je ervaringsniveau en motivatie (40–3000 tekens) in.';return;
+  }
  }
- if(willingness==='no'&&!confirm('Je koos NEE voor de verplichte opleiding. Een definitieve indiening wordt automatisch geweigerd en gelogd. Wil je toch indienen?'))return;
- if(!applicationDepts.includes(selectedDept)||motivation.length<40||motivation.length>3000){
-  $('applicationAvailability').textContent='Vul een persoonlijke motivatie van 40–3000 tekens in.';
-  return;
- }
+ if(willingness==='no'&&!confirm('Je koos NEE voor de verplichte opleiding. Na bevestiging wordt je sollicitatie automatisch geweigerd en gelogd. Wil je dit bevestigen?'))return;
  if(!workflow.enabled||!workflow.proof?.eligible)return;
  const button=$('applicationSubmit');button.disabled=true;
  try{
   const saved=await applicationApi('submit','POST',{department:selectedDept,track:selectedTrack,
-   motivation,applicantName,experienceLevel,experienceDetails,expectations,strengths,
-   trainingWilling:willingness==='yes',quizAnswers:answers});
+   motivation:willingness==='no'?'':motivation,applicantName,
+   experienceLevel:willingness==='no'&&!experienceLevel?'not_provided':experienceLevel,
+   experienceDetails:willingness==='no'?'':experienceDetails,
+   expectations:willingness==='no'?'':expectations,
+   strengths:willingness==='no'?'':strengths,
+   trainingWilling:willingness==='yes',quizAnswers:willingness==='no'?{}:answers});
   $('applicationMotivation').value='';
   if(saved.automaticRejection)$('applicationAvailability').textContent='Je aanvraag werd automatisch geweigerd omdat je NEE koos voor de verplichte opleiding.';
   await loadWorkflow();
