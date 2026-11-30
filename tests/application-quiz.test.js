@@ -30,7 +30,9 @@ test('answers are validated and scored on server only',()=>{
 test('training willingness is an explicit boolean and refusal reason is deterministic',()=>{
  const quizAnswers=Object.fromEntries(publicApplicationQuestions('depannage').questions
   .map(q=>[q.id,'B']));
- const body={applicantName:'Test Kandidaat',experienceLevel:'none',
+ const body={applicantName:'Test Kandidaat',applicantAge:25,
+  introduction:'Ik woon in België. Ik werk graag samen. Ik luister naar anderen. Ik wil nieuwe dingen leren. Ik neem verantwoordelijkheid.',
+  followsYoungerLeader:true,respectsHierarchy:true,experienceLevel:'none',
   experienceDetails:'',expectations:'',strengths:'',quizAnswers,trainingWilling:false};
  let cleaned=cleanInteractiveApplication(body,'depannage');
  assert.equal(cleaned.trainingWilling,false);
