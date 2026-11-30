@@ -67,7 +67,9 @@ async function withServer(options,run){
   // Explicit trainingWilling values (including null) pass through unchanged.
   if(path==='submit'&&body?.department&&body.trainingWilling===undefined){
    const questions=publicApplicationQuestions(body.department).questions;
-   body={applicantName:'Test Kandidaat',experienceLevel:'none',
+   body={applicantName:'Test Kandidaat',applicantAge:25,
+    introduction:'Ik woon in België. Ik werk graag samen. Ik luister naar anderen. Ik wil nieuwe dingen leren. Ik neem verantwoordelijkheid.',
+    followsYoungerLeader:true,respectsHierarchy:true,experienceLevel:'none',
     experienceDetails:'',expectations:'',strengths:'',trainingWilling:true,
     quizAnswers:Object.fromEntries(questions.map(q=>[q.id,q.options[0].value])),...body};
   }
@@ -393,7 +395,7 @@ test('Candidate gets no quiz score or key; NEE is automatically rejected with a 
   assert.equal(JSON.stringify(r.data).includes('quizAnswers'),false);
   r=await api('review?dept=depannage');
   assert.equal(r.status,200);assert.equal(r.data.cases[0].applicantName,'Test Kandidaat');
-  assert.equal(r.data.cases[0].quizSummary.total,8);
+  assert.equal(r.data.cases[0].quizSummary,null);
   assert.equal(r.data.cases[0].trainingWilling,false);
   assert.equal(db.docs.has('bpd_personnel/'+id),false);
   assert.equal(db.docs.has('bpd_portal_users/'+id),false);
