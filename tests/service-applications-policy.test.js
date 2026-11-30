@@ -117,6 +117,8 @@ test('applicant and reviewer pages are separate, closed by default and both pars
  assert.match(page,/applicationFormPanel/);assert.match(page,/applicationMotivation/);
  assert.match(page,/applicationSubmit/);assert.match(page,/sollicitatiebeheer\.html/);
  assert.match(review,/countSubmitted/);assert.match(review,/moreCases/);
+ assert.match(review,/id="caseSearch"/);assert.match(review,/id="matchSummary"/);
+ assert.match(review,/application-history/);
  assert.match(review,/expectedRevision:item\.revision/);
  assert.match(server,/installServiceApplicationRoutes\(app,\{/);
  assert.match(server,/requireReviewer:requireDossierUser,requireManager:requireUser,getSnapshot/);
