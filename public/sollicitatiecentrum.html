@@ -183,10 +183,17 @@ async function loadPublicApplicationStatus(){
     const response=await fetch('/api/service-applications/status',{cache:'no-store'});
     if(!response.ok)throw Error('Status tijdelijk niet bereikbaar');
     const state=await response.json();
-    if(state.enabled!==true)return;
-    $('applicationOpeningTitle').textContent='Sollicitaties geopend voor Brandweer, Ambulance en Depannage.';
-    $('applicationOpeningDescription').textContent=
-      'Meld je aan met je eigen Discord-account. Een dienstrol of personeelsfiche is niet nodig om te solliciteren. Indienen kan alleen met recent, geverifieerd bewijs van minstens 10 FiveM-uren en 5 dagen. Aanvaarding kent geen roepnummer of rechten toe.';
+    publicTracks=Array.isArray(state.tracks)?state.tracks:[];
+    if(!workflowAuthenticated)workflow.tracks=publicTracks;
+    const active=state.enabled===true&&publicTracks.filter(track=>
+      state.openings?.[track.id]?.open===true);
+    $('applicationOpeningTitle').textContent=active?.length?
+      'Sollicitaties geopend: '+active.map(t=>t.label).join(', ')+'.':
+      'Sollicitaties zijn momenteel niet geopend.';
+    $('applicationOpeningDescription').textContent=active?.length?
+      'Je hebt geen bestaande dienstrol of personeelsfiche nodig voor een algemene instroomsollicitatie. Voor politiespecialisaties is een actieve politieaanstelling vereist. Elke aanvraag vergt geverifieerde FiveM-gegevens; aanvaarding kent geen rechten of roepnummer toe.':
+      'Je kunt je eigen toelatingsvoorwaarden bekijken. Bevoegde leiding kan afzonderlijke categorieën openen, maar indiening blijft geblokkeerd zolang de vertrouwde FiveM-bewijsbron ontbreekt.';
+    renderServiceWorkflow();
   }catch{/* Het veilige standaardbericht blijft gelden: aanvragen niet als geopend tonen. */}
 }
 void loadPublicApplicationStatus();
