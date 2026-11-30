@@ -107,6 +107,11 @@ const validText=(value,min,max,label)=>{
   /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value))throw err(label+' moet '+min+'–'+max+' tekens bevatten');
  return value.trim();
 };
+export function countIntroductionSentences(input){
+ if(typeof input!=='string')return 0;
+ return input.trim().split(/(?<=[.!?])\s+|\n+/u)
+  .filter(part=>part.trim().split(/\s+/).filter(Boolean).length>=3).length;
+}
 export function cleanInteractiveApplication(body,department){
  if(body?.trainingWilling!==true&&body?.trainingWilling!==false)
   throw err('Kies JA of NEE bij de verplichte opleidingsbereidheid');
@@ -117,8 +122,21 @@ export function cleanInteractiveApplication(body,department){
  // to complete an irrelevant knowledge test before the refusal is logged.
  const quiz=body.trainingWilling===false?null:
   evaluateApplicationAnswers(department,body.quizAnswers);
+ const full=body.trainingWilling===true;
+ const age=full?body.applicantAge:null;
+ if(full&&(!Number.isSafeInteger(age)||age<1||age>120))
+  throw err('Vul je leeftijd in als geheel getal tussen 1 en 120');
+ const introduction=full?validText(body?.introduction,70,2500,'Voorstelling'):'';
+ if(full&&countIntroductionSentences(introduction)<5)
+  throw err('Stel jezelf voor in minstens vijf volledige zinnen');
+ const younger=full?body.followsYoungerLeader:null;
+ const hierarchy=full?body.respectsHierarchy:null;
+ if(full&&(typeof younger!=='boolean'||typeof hierarchy!=='boolean'))
+  throw err('Beantwoord beide vragen over hiërarchie met JA of NEE');
  return {
   applicantName:validText(body?.applicantName,2,90,'Naam'),
+  applicantAge:age,introduction,followsYoungerLeader:younger,
+  respectsHierarchy:hierarchy,
   trainingWilling:body.trainingWilling,
   experienceLevel:level,
   experienceDetails:validText(body?.experienceDetails||'',0,1500,'Ervaring'),
