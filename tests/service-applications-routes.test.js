@@ -401,3 +401,56 @@ test('Candidate gets no quiz score or key; NEE is automatically rejected with a 
   assert.equal(db.docs.has('bpd_portal_users/'+id),false);
  });
 });
+
+test('Interview invitations are visible to candidates, private notes stay restricted',async()=>{
+ const db=mockDb();
+ await withServer(options({db}),async api=>{
+  let r=await api('telemetry','POST',{discordId:id,totalPlaySeconds:40000,
+   firstServerJoinAt:'2026-11-01T00:00:00.000Z'},secret);
+  assert.equal(r.status,202);
+  r=await api('submit','POST',{department:'depannage',
+   motivation:'Ik wil graag voor de depannagedienst werken en relevante opleidingen volgen.'});
+  assert.equal(r.status,201);
+  const stored=db.docs.get('bpd_service_applications/depannage_'+id);
+  assert.equal(stored.applicantAge,25);
+  assert.equal(stored.followsYoungerLeader,true);
+  assert.equal(stored.respectsHierarchy,true);
+  assert.match(stored.introduction,/verantwoordelijkheid/);
+  r=await api('depannage/'+id+'/decision','POST',{
+   action:'start_review',reason:'Ik bekijk het dossier eerst',expectedRevision:1});
+  assert.equal(r.status,200);assert.equal(r.data.status,'reviewing');
+  const at='2026-12-01T19:00:00.000Z';
+  r=await api('depannage/'+id+'/decision','POST',{
+   action:'start_interview',reason:'Uitnodiging voor een persoonlijke gespreksronde',
+   interviewAt:at,interviewChannel:'Discord – wachtkamer',
+   expectedRevision:2});
+  assert.equal(r.status,200);assert.equal(r.data.status,'interview');
+  r=await api('me');
+  assert.equal(r.status,200);assert.equal(r.data.cases[0].status,'interview');
+  assert.equal(r.data.cases[0].interviewAt,at);
+  assert.equal(r.data.cases[0].interviewChannel,'Discord – wachtkamer');
+  assert.equal(r.data.cases[0].applicantAge,undefined);
+  assert.equal(r.data.cases[0].interviewNotes,undefined);
+  r=await api('depannage/'+id+'/decision','POST',{
+   action:'complete_interview',
+   reason:'Interne evaluatie: kandidaat communiceert rustig, opvolging aanbevolen.',
+   expectedRevision:3});
+  assert.equal(r.status,200);assert.equal(r.data.status,'reviewing');
+  r=await api('me');
+  assert.equal(r.status,200);
+  assert.equal(r.data.cases[0].interviewNotes,undefined);
+  assert.doesNotMatch(JSON.stringify(r.data),/Interne evaluatie/);
+  r=await api('review?dept=depannage');
+  assert.equal(r.status,200);
+  assert.match(r.data.cases[0].interviewNotes,/Interne evaluatie/);
+  assert.equal(r.data.cases[0].applicantAge,25);
+  assert.equal(r.data.cases[0].followsYoungerLeader,true);
+  r=await api('depannage/'+id+'/decision','POST',{
+   action:'accept',reason:'Kandidaat kan naar gecontroleerde instroom',
+   expectedRevision:4});
+  assert.equal(r.status,200);assert.equal(r.data.status,'accepted');
+  assert.equal(db.docs.has('bpd_personnel/'+id),false);
+  assert.equal([...db.docs.values()].filter(x=>x.action==='start_interview').length,1);
+  assert.equal([...db.docs.values()].filter(x=>x.action==='complete_interview').length,1);
+ });
+});
