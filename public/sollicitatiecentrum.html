@@ -144,7 +144,6 @@ html[data-bpd-theme="light"] :is(.application-note,.application-track){backgroun
 <label><input name="trainingWilling" type="radio" value="yes"> JA, ik ben bereid de opleiding te volgen</label>
 <label><input name="trainingWilling" type="radio" value="no"> NEE, ik ben niet bereid de opleiding te volgen</label>
 </div>
-<p id="trainingNotice" class="muted" role="status" aria-live="polite">Opleidingsbereidheid is een verplichte toelatingsvoorwaarde. NEE leidt bij definitieve indiening tot een automatische, gemotiveerde weigering.</p>
 </section>
 <section class="application-form-section" aria-label="Voorkennisquiz">
 <h3>3. Voorkennis en praktijksituaties</h3>
@@ -270,10 +269,6 @@ function refreshTrainingNotice(){
   if(section)section.hidden=no;
  }
  $('applicationSubmit').textContent=no?'Automatische weigering bevestigen':'Aanvraag indienen';
- $('trainingNotice').className=no?'application-warning':'muted';
- $('trainingNotice').textContent=no?
-  'Je koos NEE. Bij definitieve indiening wordt de sollicitatie automatisch geweigerd en wordt de reden geregistreerd. Je kunt je antwoord nog wijzigen.':
-  'Een opleiding volgen is een verplichte toelatingsvoorwaarde. Kies JA of NEE voordat je de aanvraag indient.';
 }
 document.querySelectorAll('input[name="trainingWilling"]').forEach(input=>
  input.addEventListener('change',refreshTrainingNotice));
