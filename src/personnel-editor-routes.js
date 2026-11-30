@@ -120,7 +120,9 @@ export function installPersonnelEditorRoutes(app,{requireUser,requireDossierUser
               (p.dept!=='politie'||x.label!=='LRD (Recherche)'))
             .map(x=>({label:x.label.slice(0,64),value:x.value.slice(0,90)})):[],
           revision:Number.isSafeInteger(edit?.revision)?edit.revision:0,
-          source:edit?'firestore-overlay':p.source==='firestore-created'?'firestore-created':'google-sheets',
+          source:edit?'firestore-overlay':
+            p.source==='firestore-created'?'firestore-created':
+            p.source==='firestore-primary'?'firestore-primary':'legacy-backup',
           canEdit:canOpenDossier&&canEditGeneralPersonnelInfo(req.bpd,p),
           canRename:canOpenDossier&&canRenameLowerPolice(req.bpd,p),
           canEditIdentity:canOpenDossier&&canEditGeneralPersonnelInfo(req.bpd,p),
