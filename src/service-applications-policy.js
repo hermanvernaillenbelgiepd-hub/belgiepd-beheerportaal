@@ -29,7 +29,7 @@ export function cleanServiceApplication(body){
  const track=trackForApplication(body.department,body.track);
  if(!track)throw error('Kies een bestaande sollicitatie binnen de juiste hulpdienst');
  const motivation=typeof body.motivation==='string'?body.motivation.trim():'';
- if(motivation.length<40||motivation.length>3000||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(motivation))
+ if(motivation.length<(body.trainingWilling===false?0:40)||motivation.length>3000||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(motivation))
   throw error('Motivering moet tussen 40 en 3000 tekens bevatten');
  return {department:body.department,motivation,
    ...(body.track===undefined?{}:{track:track.id})};
