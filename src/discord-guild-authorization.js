@@ -4,7 +4,15 @@
 import {discordBotToken,verifiedBotMember} from './discord-bot-refresh.js';
 const SNOWFLAKE=/^\d{15,22}$/;
 const CACHE_OK=45000,CACHE_ERROR=7000;
-const cache=new Map();
+const cache=new Map(),generations=new Map();
+export function invalidateGuildAuthorizationRoles(discordId,guildId){
+ if(!SNOWFLAKE.test(String(discordId||''))||!SNOWFLAKE.test(String(guildId||'')))return false;
+ const key=guildId+':'+discordId;
+ generations.set(key,(generations.get(key)||0)+1);
+ cache.delete(key);
+ if(generations.size>400)generations.delete(generations.keys().next().value);
+ return true;
+}
 const no=status=>({status,roleIds:[]});
 export async function verifyGuildAuthorizationRoles(id,{
  env=process.env,fetchImpl=fetch,now=Date.now,cacheResults=true
@@ -13,7 +21,7 @@ export async function verifyGuildAuthorizationRoles(id,{
  if(!SNOWFLAKE.test(String(id||''))||!SNOWFLAKE.test(guild))
   return no('invalid_identity');
  if(!token)return no('bot_unavailable');
- const key=guild+':'+id,time=now();
+ const key=guild+':'+id,time=now(),generation=generations.get(key)||0;
  if(cacheResults){
   const hit=cache.get(key);
   if(hit&&hit.until>time)return hit.result;
@@ -31,6 +39,9 @@ export async function verifyGuildAuthorizationRoles(id,{
    result=parsed?{status:'ok',roleIds:parsed.roleIds}:no('invalid_member');
   }
  }catch{result=no('bot_unavailable');}
+ // Re-check after an event arrived during an in-flight Discord request.
+ if(generation!==(generations.get(key)||0))
+  return verifyGuildAuthorizationRoles(id,{env,fetchImpl,now,cacheResults:false});
  if(cacheResults){
   cache.set(key,{result,until:time+(['ok','not_member'].includes(result.status)?
    CACHE_OK:CACHE_ERROR)});
