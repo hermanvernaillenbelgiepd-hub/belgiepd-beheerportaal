@@ -33,7 +33,7 @@ export function mayLabelAccount(actor,subject,category){
 }
 const ranks={basiskader:1,middenkader:2,officierenkader:3,korpsleiding:4,beheerder:5};
 const ID=/^\d{15,22}$/;
-export const MAX_DISCORD_AGE=7*24*60*60*1000;
+export const MAX_DISCORD_AGE=24*60*60*1000;
 export function verifiedDiscordIdentity(decoded,member,guildId,now=Date.now(),maxAge=MAX_DISCORD_AGE){
   if(!decoded||decoded.firebase?.sign_in_provider!=='custom'||decoded.bpdDiscord!==true||
      decoded.bpdGuildId!==guildId||typeof decoded.uid!=='string'||!/^discord:\d{15,22}$/.test(decoded.uid))return null;
