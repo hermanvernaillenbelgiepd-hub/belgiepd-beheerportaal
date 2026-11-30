@@ -199,11 +199,9 @@ html[data-bpd-theme="light"] :is(.application-note,.application-track){backgroun
 <a href="/sollicitatiebeheer.html">Voor bevoegde leiding: beoordelingswachtrij</a>
 </div>
 <div id="myApplications" class="application-entries" aria-live="polite"></div>
-<p class="muted">Een aanvraag blijft een afzonderlijk sollicitatiedossier. Ook bij goedkeuring worden roepnummer, personeelsrechten, Discord-rollen en opleidingstraject niet automatisch toegekend.</p>
 </section>
 <section class="panel" aria-live="polite" aria-labelledby="departmentTitle">
-<h2 id="departmentTitle">Politie · toekomstige instroom</h2>
-<p id="departmentNote">Beoordeling door het politioneel bevoegde kader. Toekenning van roepnummer, rechten of Discord-rollen gebeurt nooit automatisch door de sollicitatie.</p>
+<h2 id="departmentTitle">Toekomstige instroom</h2>
 <ol class="steps"><li><strong>1. Solliciteren</strong>Discord-identiteit en toelating controleren; afzonderlijke aanvraag wanneer opengesteld.</li>
 <li><strong>2. Beoordelen</strong>Bevoegd dienstkader behandelt uitsluitend de eigen hulpdienst.</li>
 <li><strong>3. Aanstelling</strong>Na afzonderlijke goedkeuring gecontroleerd registreren, zonder automatische rolgift.</li>
@@ -214,13 +212,6 @@ html[data-bpd-theme="light"] :is(.application-note,.application-track){backgroun
 <script type="module">
 const $=id=>document.getElementById(id);
 const names={politie:'Politie',brandweer:'Brandweer',ambulance:'Ambulance',depannage:'Depannage',burger:'Burger'};
-const notes={
- politie:'Beoordeling door het politioneel bevoegde kader. Toekenning van roepnummer, rechten of Discord-rollen gebeurt nooit automatisch door de sollicitatie.',
- brandweer:'Alleen bevoegde brandweerleiding mag aanvragen beoordelen. Een aanvaarding creëert niet automatisch een personeelsfiche.',
- ambulance:'Bevoegd AZLS-kader beoordeelt de aanvraag; stage en basisopleiding volgen afzonderlijk.',
- depannage:'Bevoegde depannageleiding beoordeelt de aanvraag; FAST- en AWV-bevoegdheden worden niet automatisch toegekend.',
- burger:'De afzonderlijke burgerprocedure blijft gesloten totdat de eigen toegangs- en beslissingsrechten actief zijn.'
-};
 let selectedDept='politie',selectedTrack='politie_motard';
 let workflow={enabled:false,proof:{verified:false},cases:[],openings:{},tracks:[]};
 let publicTracks=[];
@@ -290,8 +281,6 @@ document.querySelectorAll('[data-dept]').forEach(button=>button.addEventListener
  selectedTrack=dept==='politie'?'politie_motard':dept;
  void loadApplicationQuiz(dept);
  for(const peer of document.querySelectorAll('[data-dept]'))peer.setAttribute('aria-pressed',String(peer===button));
- $('departmentTitle').textContent=names[dept]+' · toekomstige instroom';
- $('departmentNote').textContent=notes[dept];
  renderServiceWorkflow();
 }));
 const status=(message,state='verification_required')=>{
