@@ -233,7 +233,7 @@ export function installServiceApplicationRoutes(app,{
      automaticPersonnelEntry:false});
   }catch(e){return denied(res,e.status||503,e.status?e.message:'Intrekking kon niet worden opgeslagen')}
  });
- app.get('/api/service-applications/review',requireReviewer,reviewScope,async(req,res)=>{
+ app.get('/api/service-applications/review',requireManager,reviewScope,async(req,res)=>{
   try{
    const query=await dbFactory().collection(SERVICE_APPLICATION_COLLECTION)
     .where('department','==',req.serviceReviewer.dept).limit(101).get();
@@ -244,38 +244,44 @@ export function installServiceApplicationRoutes(app,{
     cases:rows,limited:query.size>100});
   }catch{return denied(res,503,'Beoordelingswachtrij niet beschikbaar')}
  });
- app.get('/api/service-applications/:dept/:discordId/history',
-  requireReviewer,reviewScope,async(req,res)=>{
+ app.get('/api/service-applications/:track/:discordId/history',
+  requireManager,reviewScope,async(req,res)=>{
    if(!ID.test(req.params.discordId))return denied(res,400,'Ongeldige kandidaat');
    try{
+    const track=applicationTrack(req.params.track);
+    if(!track)return denied(res,400,'Onbekende sollicitatie');
     const ref=dbFactory().collection(SERVICE_APPLICATION_COLLECTION)
-     .doc(applicationKey(req.params.dept,req.params.discordId));
+     .doc(applicationKey(track.id,req.params.discordId));
     const snap=await ref.get();
-    if(!snap.exists||snap.get('department')!==req.params.dept)
+    if(!snap.exists||snap.get('department')!==track.department||
+       (snap.get('track')||snap.get('department'))!==track.id)
      return denied(res,404,'Sollicitatie niet gevonden');
     const events=await ref.collection('audit').orderBy('at','desc').limit(40).get();
-    return res.json({department:req.params.dept,
+    return res.json({department:track.department,track:track.id,
      case:safeApplication(snap.data()),
      history:events.docs.map(x=>{const v=x.data();
       return {action:v.action,by:v.by,at:v.at,reason:v.reason}})});
    }catch{return denied(res,503,'Sollicitatiehistoriek niet beschikbaar')}
   });
- app.post('/api/service-applications/:dept/:discordId/decision',
-  requireReviewer,reviewScope,async(req,res)=>{
+ app.post('/api/service-applications/:track/:discordId/decision',
+  requireManager,reviewScope,async(req,res)=>{
    if(!req.serviceReviewer.canDecide)return denied(res,403,'Alleen bevoegde dienstleiding mag beslissen');
-   const {dept,discordId}=req.params;
-   if(!ID.test(discordId))return denied(res,400,'Ongeldige kandidaat');
+   const {track:trackId,discordId}=req.params;
+   const track=applicationTrack(trackId);
+   if(!track||!ID.test(discordId))return denied(res,400,'Ongeldige sollicitatie of kandidaat');
+   const dept=track.department;
    if(req.bpd.discordId===discordId)return denied(res,403,'Je kunt je eigen sollicitatie niet beoordelen');
    let decision;
    try{decision=cleanServiceDecision(req.body)}
    catch(e){return denied(res,e.status||400,e.message)}
    try{
     const db=dbFactory(),ref=db.collection(SERVICE_APPLICATION_COLLECTION)
-     .doc(applicationKey(dept,discordId));
+     .doc(applicationKey(track.id,discordId));
     const at=now().toISOString();
     const result=await db.runTransaction(async tx=>{
      const snap=await tx.get(ref),old=snap.data();
-     if(!snap.exists||old?.department!==dept||old.discordId!==discordId)
+     if(!snap.exists||old?.department!==dept||old.discordId!==discordId||
+       (old.track||old.department)!==track.id)
       throw issue('Sollicitatie niet gevonden',404);
      if(old.revision!==decision.expectedRevision)
       throw issue('Sollicitatie werd ondertussen gewijzigd, vernieuw eerst',409);
@@ -286,7 +292,7 @@ export function installServiceApplicationRoutes(app,{
      tx.create(ref.collection('audit').doc(),{action:decision.action,
       by:req.bpd.discordId,at,reason:decision.reason,from:old.status,to:status,
       personnelRightsChanged:false,personnelCreated:false,discordRolesChanged:false});
-     return {department:dept,status,revision:updated.revision};
+     return {department:dept,track:track.id,status,revision:updated.revision};
     });
     return res.json({...result,personnelCreated:false,discordRolesChanged:false});
    }catch(e){return denied(res,e.status||503,e.status?e.message:'Beoordeling kon niet worden opgeslagen')}
