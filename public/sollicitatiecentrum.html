@@ -56,6 +56,9 @@ html[data-bpd-theme="light"] .actions a{background:#234b84;color:white}
  .panel{padding:14px}.steps{grid-template-columns:1fr}.services{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 .application-field{display:block;font-weight:700;font-size:13px;margin:12px 0 7px}
+.application-track[hidden]{display:none}
+.application-track{display:block;width:100%;background:#0e2037;color:#eef5ff;border:1px solid #57769b;
+ border-radius:9px;padding:11px;margin:8px 0 5px;font:inherit}
 .application-note{width:100%;min-height:125px;resize:vertical;border:1px solid #57769b;
  border-radius:9px;background:#0e2037;color:#eef5ff;font:inherit;font-size:13px;
  padding:12px;max-width:100%}
@@ -66,7 +69,7 @@ html[data-bpd-theme="light"] .actions a{background:#234b84;color:white}
 .application-entry button{margin-top:9px}
 .application-action-row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:12px}
 html[data-bpd-theme="light"] .application-entry{background:#f1f6fc;border-color:#c4d3e3}
-html[data-bpd-theme="light"] .application-note{background:white;color:#17304a;border-color:#91a6c2}
+html[data-bpd-theme="light"] :is(.application-note,.application-track){background:white;color:#17304a;border-color:#91a6c2}
 </style><link rel="stylesheet" href="/bpd-navigation.css"><!--bpdEarlyClass--><script>document.documentElement.classList.add('bpd-reference-ui');try{var t=localStorage.getItem('bpdPortalThemeV1');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-bpd-theme',t)}catch(e){}</script><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" id="bpdReferenceDashboardStyles" href="/bpd-reference-dashboard.css"><link rel="stylesheet" id="bpdAdaptiveLayoutStyles" href="/bpd-adaptive-layout.css"><link rel="stylesheet" id="bpdInterFont" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"><link rel="stylesheet" id="bpdModernStyles" href="/bpd-modern.css?v=20261124"><link rel="stylesheet" id="bpdUiIconStyles" href="/bpd-ui-icons.css"></head>
 <body><script>if(self===top)document.body.classList.add('bpd-shell')</script>
 <header><strong>BelgiëPD · Sollicitatiecentrum</strong>
@@ -103,6 +106,9 @@ html[data-bpd-theme="light"] .application-note{background:white;color:#17304a;bo
 <section id="applicationFormPanel" class="panel" aria-labelledby="applicationFormTitle" hidden>
 <h2 id="applicationFormTitle">Solliciteren bij deze dienst</h2>
 <p id="applicationAvailability" class="status" role="status" aria-live="polite">Aanvragen zijn nog niet opengesteld.</p>
+<label id="applicationTrackLabel" class="application-field" for="applicationTrack" hidden>Politiespecialisatie</label>
+<select id="applicationTrack" class="application-track" hidden aria-label="Kies een politiespecialisatie"></select>
+<p id="applicationTrackCondition" class="muted"></p>
 <label class="application-field" for="applicationMotivation">Waarom wil je deze hulpdienst versterken? (40–3000 tekens)</label>
 <textarea id="applicationMotivation" class="application-note" minlength="40" maxlength="3000"
  placeholder="Schrijf je persoonlijke motivatie voor deze hulpdienst. Vermeld geen medische of andere gevoelige privégegevens."></textarea>
@@ -134,12 +140,14 @@ const notes={
  depannage:'Bevoegde depannageleiding beoordeelt de aanvraag; FAST- en AWV-bevoegdheden worden niet automatisch toegekend.',
  burger:'De afzonderlijke burgerprocedure blijft gesloten totdat de eigen toegangs- en beslissingsrechten actief zijn.'
 };
-let selectedDept='politie';
-let workflow={enabled:false,proof:{verified:false},cases:[]};
+let selectedDept='politie',selectedTrack='politie_motard';
+let workflow={enabled:false,proof:{verified:false},cases:[],openings:{},tracks:[]};
+let publicTracks=[];
 let workflowAuthenticated=false;
 document.querySelectorAll('[data-dept]').forEach(button=>button.addEventListener('click',()=>{
  const dept=button.dataset.dept;
  selectedDept=dept;
+ selectedTrack=dept==='politie'?'politie_motard':dept;
  for(const peer of document.querySelectorAll('[data-dept]'))peer.setAttribute('aria-pressed',String(peer===button));
  $('departmentTitle').textContent=names[dept]+' · toekomstige instroom';
  $('departmentNote').textContent=notes[dept];
@@ -160,8 +168,15 @@ const fmtDate=value=>typeof value==='string'&&Number.isFinite(Date.parse(value))
   day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}):
  'Niet beschikbaar';
 let auth=null,authSdk=null;
-const applicationDepts=['brandweer','ambulance','depannage'];
+const applicationDepts=['politie','brandweer','ambulance','depannage','burger'];
 const applicationName=dept=>names[dept]||dept;
+function trackName(id){
+ const item=[...(workflow.tracks||[]),...publicTracks].find(t=>t.id===id);
+ return item?.label||applicationName(id);
+}
+$('applicationTrack').addEventListener('change',()=>{
+ selectedTrack=$('applicationTrack').value;renderServiceWorkflow();
+});
 async function loadPublicApplicationStatus(){
   // The backend switch is authoritative. Never imply submissions are open
   // just because the UI is available; a failed check stays closed.
@@ -169,10 +184,17 @@ async function loadPublicApplicationStatus(){
     const response=await fetch('/api/service-applications/status',{cache:'no-store'});
     if(!response.ok)throw Error('Status tijdelijk niet bereikbaar');
     const state=await response.json();
-    if(state.enabled!==true)return;
-    $('applicationOpeningTitle').textContent='Sollicitaties geopend voor Brandweer, Ambulance en Depannage.';
-    $('applicationOpeningDescription').textContent=
-      'Meld je aan met je eigen Discord-account. Een dienstrol of personeelsfiche is niet nodig om te solliciteren. Indienen kan alleen met recent, geverifieerd bewijs van minstens 10 FiveM-uren en 5 dagen. Aanvaarding kent geen roepnummer of rechten toe.';
+    publicTracks=Array.isArray(state.tracks)?state.tracks:[];
+    if(!workflowAuthenticated)workflow.tracks=publicTracks;
+    const active=state.enabled===true&&publicTracks.filter(track=>
+      state.openings?.[track.id]?.open===true);
+    $('applicationOpeningTitle').textContent=active?.length?
+      'Sollicitaties geopend: '+active.map(t=>t.label).join(', ')+'.':
+      'Sollicitaties zijn momenteel niet geopend.';
+    $('applicationOpeningDescription').textContent=active?.length?
+      'Je hebt geen bestaande dienstrol of personeelsfiche nodig voor een algemene instroomsollicitatie. Voor politiespecialisaties is een actieve politieaanstelling vereist. Elke aanvraag vergt geverifieerde FiveM-gegevens; aanvaarding kent geen rechten of roepnummer toe.':
+      'Je kunt je eigen toelatingsvoorwaarden bekijken. Bevoegde leiding kan afzonderlijke categorieën openen, maar indiening blijft geblokkeerd zolang de vertrouwde FiveM-bewijsbron ontbreekt.';
+    renderServiceWorkflow();
   }catch{/* Het veilige standaardbericht blijft gelden: aanvragen niet als geopend tonen. */}
 }
 void loadPublicApplicationStatus();
@@ -180,26 +202,49 @@ function renderServiceWorkflow(){
  const enabled=applicationDepts.includes(selectedDept);
  $('applicationFormPanel').hidden=!enabled;
  if(!enabled)return;
- $('applicationFormTitle').textContent='Solliciteren bij '+applicationName(selectedDept);
- const own=workflow.cases?.find(x=>x.department===selectedDept);
- const canSubmit=Boolean(workflowAuthenticated&&workflow.enabled&&workflow.proof?.eligible&&!own);
+ const police=selectedDept==='politie';
+ $('applicationTrackLabel').hidden=!police;
+ $('applicationTrack').hidden=!police;
+ const choices=(workflow.tracks?.length?workflow.tracks:publicTracks)
+   .filter(t=>t.department===selectedDept);
+ if(police){
+   const select=$('applicationTrack');
+   select.replaceChildren();
+   for(const track of choices){
+     const option=document.createElement('option');
+     option.value=track.id;option.textContent=track.label;select.append(option);
+   }
+   if(!choices.some(t=>t.id===selectedTrack))selectedTrack=choices[0]?.id||'politie_motard';
+   select.value=selectedTrack;
+ }else selectedTrack=selectedDept;
+ $('applicationFormTitle').textContent=police?
+   'Solliciteren voor '+trackName(selectedTrack):
+   'Solliciteren bij '+applicationName(selectedDept);
+ $('applicationTrackCondition').textContent=police?
+   selectedTrack==='politie_to'?
+    'Voor TO moet je een actief politiepersoneelslid zijn met de rang 1-INP (Eerste Inspecteur) en roepnummer 500–599.':
+    'Politiespecialisaties vereisen een actieve politiepersoneelsfiche. Extra selectievoorwaarden volgen per specialisatie.':
+   'Een sollicitatie staat los van een personeelsfiche, Discord-rol en latere interne opleidingen.';
+ const own=workflow.cases?.find(x=>(x.track||x.department)===selectedTrack);
+ const trackOpen=workflow.openings?.[selectedTrack]?.open===true;
+ const ready=workflowAuthenticated&&workflow.enabled&&trackOpen;
+ const canSubmit=Boolean(ready&&workflow.proof?.eligible&&!own);
  $('applicationSubmit').disabled=!canSubmit;
  $('applicationRefresh').disabled=!workflowAuthenticated;
  $('applicationMotivation').disabled=!canSubmit;
- const ready=workflowAuthenticated&&workflow.enabled;
  $('applicationAvailability').textContent=!workflowAuthenticated?
-  'Meld je aan met Discord om je eigen sollicitaties te bekijken.':
-  !ready?'Sollicitaties zijn nog gesloten. Je kunt de motivatie alvast voorbereiden. Er wordt niets ingediend.':
-  own?'Voor deze hulpdienst bestaat al een aanvraag.':
-  !workflow.proof?.eligible?
-   'Nog geen recent ondertekend FiveM-bewijs dat beide toelatingsvoorwaarden bevestigt. Je kunt nog niet indienen.':
-   'Beide toelatingsvoorwaarden zijn onafhankelijk bevestigd. Je kunt een gemotiveerde aanvraag indienen.';
+   'Meld je aan met Discord om je eigen sollicitaties te bekijken.':
+   !workflow.enabled?'Sollicitaties zijn nog technisch gesloten tot het vertrouwde FiveM-bewijs werkt.':
+   !trackOpen?'Deze sollicitatie is gesloten door de bevoegde leiding.':
+   own?'Voor deze categorie bestaat al een aanvraag.':
+   !workflow.proof?.eligible?'Geen recent, geverifieerd FiveM-bewijs voor beide voorwaarden.':
+   'Deze sollicitatie is geopend; je kunt je motivatie indienen.';
  const list=$('myApplications');list.replaceChildren();
  if(!workflow.cases?.length)return;
  for(const item of workflow.cases){
   const card=document.createElement('div');card.className='application-entry';
   const title=document.createElement('strong');
-  title.textContent=applicationName(item.department)+' · '+{
+  title.textContent=trackName(item.track||item.department)+' · '+{
    submitted:'Ingediend',reviewing:'In behandeling',accepted:'Aanvaard',
    rejected:'Afgewezen',withdrawn:'Ingetrokken'
   }[item.status];
@@ -214,7 +259,7 @@ function renderServiceWorkflow(){
    const withdraw=document.createElement('button');
    withdraw.className='action secondary';withdraw.type='button';
    withdraw.textContent='Aanvraag intrekken';
-   withdraw.onclick=()=>void withdrawApplication(item.department,withdraw);
+   withdraw.onclick=()=>void withdrawApplication(item.track||item.department,withdraw);
    card.append(withdraw);
   }
   list.append(card);
@@ -236,7 +281,7 @@ async function applicationApi(path,method='GET',body){
 async function loadWorkflow(){
  const current=auth?.currentUser;
  workflowAuthenticated=Boolean(current?.uid?.startsWith('discord:'));
- workflow={enabled:false,proof:{verified:false},cases:[]};
+ workflow={enabled:false,proof:{verified:false},cases:[],openings:{},tracks:publicTracks};
  renderServiceWorkflow();
  if(!workflowAuthenticated)return;
  try{
@@ -255,16 +300,16 @@ async function submitApplication(){
  if(!workflow.enabled||!workflow.proof?.eligible)return;
  const button=$('applicationSubmit');button.disabled=true;
  try{
-  await applicationApi('submit','POST',{department:selectedDept,motivation});
+  await applicationApi('submit','POST',{department:selectedDept,track:selectedTrack,motivation});
   $('applicationMotivation').value='';
   await loadWorkflow();
  }catch(error){$('applicationAvailability').textContent=error.message}
  finally{renderServiceWorkflow()}
 }
-async function withdrawApplication(department,button){
- if(!confirm('Sollicitatie bij '+applicationName(department)+' intrekken?'))return;
+async function withdrawApplication(track,button){
+ if(!confirm('Sollicitatie '+trackName(track)+' intrekken?'))return;
  button.disabled=true;
- try{await applicationApi('withdraw','POST',{department});await loadWorkflow()}
+ try{await applicationApi('withdraw','POST',{track});await loadWorkflow()}
  catch(error){$('applicationAvailability').textContent=error.message;button.disabled=false}
 }
 $('applicationSubmit').onclick=()=>void submitApplication();

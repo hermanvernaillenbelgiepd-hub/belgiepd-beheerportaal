@@ -4,6 +4,9 @@
 import {getAuth} from 'firebase-admin/auth';
 import {getFirestore} from 'firebase-admin/firestore';
 import {timingSafeEqual} from 'node:crypto';
+import {APPLICATION_TRACKS,APPLICATION_DEPARTMENTS,APPLICATION_OPENINGS_COLLECTION,
+ applicationTrack,trackForApplication,policeTrackEligibility,canManageTrack,cleanOpeningChange}
+ from './application-tracks-policy.js';
 import {verifiedDiscordIdentity,USER_COLLECTION} from './user-access.js';
 import {
  SERVICE_APPLICATION_DEPARTMENTS,SERVICE_APPLICATION_COLLECTION,
@@ -26,11 +29,24 @@ function evidenceStateFromDoc(data,id,env,now){
  return evaluateSignedServiceEvidence(data,id,env.BPD_FIVEM_EVIDENCE_SECRET,now);
 }
 const statusOpen=env=>serviceApplicationsReady(env);
-const restricted=env=>({enabled:statusOpen(env),departments:SERVICE_APPLICATION_DEPARTMENTS,
+const restricted=env=>({enabled:statusOpen(env),departments:APPLICATION_DEPARTMENTS,
+ tracks:APPLICATION_TRACKS.map(x=>({...x})),
  applicationsRequireTrustedEvidence:true,automaticPersonnelEntry:false,
  automaticDiscordRoles:false});
+const isOpen=doc=>doc?.open===true;
+async function trackOpen(db,track){
+ const doc=await db.collection(APPLICATION_OPENINGS_COLLECTION).doc(track).get();
+ return isOpen(doc.data());
+}
+async function readOpenings(db){
+ const docs=await Promise.all(APPLICATION_TRACKS.map(t=>
+   db.collection(APPLICATION_OPENINGS_COLLECTION).doc(t.id).get()));
+ return Object.fromEntries(APPLICATION_TRACKS.map((t,i)=>[t.id,{
+   open:isOpen(docs[i].data()),revision:docs[i].data()?.revision||0
+ }]));
+}
 export function installServiceApplicationRoutes(app,{
- requireReviewer,getSnapshot,
+ requireReviewer,requireManager=requireReviewer,getSnapshot,
  verifyToken=token=>getAuth().verifyIdToken(token),
  getMember=id=>getFirestore().collection('bpd_discord_auth').doc(id).get(),
  getAccount=id=>getFirestore().collection(USER_COLLECTION).doc(id).get(),
@@ -60,8 +76,9 @@ export function installServiceApplicationRoutes(app,{
   if(!statusOpen(env))return req.method==='GET'?
    res.json({...restricted(env),cases:[],reviewer:false}):
    denied(res,503,'Sollicitaties zijn nog gesloten');
-  const dept=String(req.query?.dept||req.params?.dept||'');
-  if(!SERVICE_APPLICATION_DEPARTMENTS.includes(dept))
+  const trackId=String(req.params?.track||req.params?.dept||'');
+  const dept=String(req.query?.dept||applicationTrack(trackId)?.department||trackId);
+  if(!APPLICATION_DEPARTMENTS.includes(dept))
    return denied(res,400,'Ongeldige hulpdienst');
   let roster;
   try{
@@ -74,21 +91,81 @@ export function installServiceApplicationRoutes(app,{
   req.serviceReviewer={dept,roster,canDecide:canReviewServiceApplications(req.bpd,dept,roster)};
   next();
  }
- app.get('/api/service-applications/status',(_req,res)=>{
+ // Opening switches are independently audited operational decisions. They
+ // do NOT bypass the technical trusted-FiveM gate or the applicant checks.
+ app.get('/api/service-applications/status',async(_req,res)=>{
   res.set('Cache-Control','no-store');
-  res.json({...restricted(env),ingestConfigured:serviceEvidenceIngestReady(env)});
+  try{
+   const openings=await readOpenings(dbFactory());
+   return res.json({...restricted(env),openings,
+     ingestConfigured:serviceEvidenceIngestReady(env)});
+  }catch{return res.json({...restricted(env),openings:{},
+     ingestConfigured:false,configurationAvailable:false})}
+ });
+ async function openingScope(req,res,next){
+  const track=applicationTrack(String(req.body?.track||req.query?.track||''));
+  if(!track)return denied(res,400,'Kies een geldige sollicitatie');
+  let snapshot;
+  try{snapshot=await getSnapshot({forceRefresh:true})}
+  catch{return denied(res,503,'Personeelsbron niet bereikbaar')}
+  if(snapshot?.stale||!Array.isArray(snapshot?.data))
+   return denied(res,503,'Personeelsbron is niet actueel');
+  const special=canManageTrack(req.bpd,track.id,snapshot.data);
+  const allowed=special===null?
+    canReviewServiceApplications(req.bpd,track.department,snapshot.data):special;
+  if(!allowed)return denied(res,403,'Geen geverifieerde bevoegdheid voor deze sollicitatie');
+  req.applicationOpeningTrack=track;next();
+ }
+ app.get('/api/service-applications/openings',requireManager,openingScope,async(req,res)=>{
+  res.set('Cache-Control','private, no-store');
+  try{
+   const snap=await dbFactory().collection(APPLICATION_OPENINGS_COLLECTION)
+     .doc(req.applicationOpeningTrack.id).get();
+   return res.json({track:req.applicationOpeningTrack,open:isOpen(snap.data()),
+     revision:snap.data()?.revision||0,technicalReady:statusOpen(env),
+     ingestConfigured:serviceEvidenceIngestReady(env)});
+  }catch{return denied(res,503,'Sollicitatie-instellingen niet bereikbaar')}
+ });
+ app.post('/api/service-applications/openings',requireManager,openingScope,async(req,res)=>{
+  res.set('Cache-Control','private, no-store');
+  let change;
+  try{change=cleanOpeningChange(req.body)}
+  catch(e){return denied(res,400,e.message)}
+  try{
+   const db=dbFactory(),ref=db.collection(APPLICATION_OPENINGS_COLLECTION).doc(change.track);
+   const at=now().toISOString();
+   const updated=await db.runTransaction(async tx=>{
+    const existing=await tx.get(ref),before=existing.data();
+    const revision=before?.revision||0;
+    if(revision!==change.expectedRevision)
+     throw issue('Instelling is ondertussen gewijzigd. Vernieuw eerst.',409);
+    const next={track:change.track,department:req.applicationOpeningTrack.department,
+      open:change.open,revision:revision+1,changedBy:req.bpd.discordId,
+      changedAt:at};
+    if(existing.exists)tx.update(ref,next);else tx.create(ref,next);
+    tx.create(ref.collection('audit').doc(),{action:change.open?'opened':'closed',
+      actor:req.bpd.discordId,at,reason:change.reason,
+      previousOpen:isOpen(before),open:change.open,
+      personnelRightsChanged:false,discordRolesChanged:false});
+    return next;
+   });
+   return res.json({...updated,technicalReady:statusOpen(env),
+     ingestConfigured:serviceEvidenceIngestReady(env)});
+  }catch(e){return denied(res,e.status||503,
+    e.status?e.message:'Sollicitatie-instelling niet opgeslagen')}
  });
  app.get('/api/service-applications/me',ownDiscord,async(req,res)=>{
   if(!statusOpen(env))return res.json({...restricted(env),cases:[],proof:{verified:false,reason:'disabled'}});
   try{
    const db=dbFactory(),id=req.serviceApplicant.id;
-   const [evidence,...records]=await Promise.all([
+   const [evidence,openings,...records]=await Promise.all([
     db.collection(SERVICE_EVIDENCE_COLLECTION).doc(id).get(),
-    ...SERVICE_APPLICATION_DEPARTMENTS.map(dept=>
-      db.collection(SERVICE_APPLICATION_COLLECTION).doc(applicationKey(dept,id)).get())
+    readOpenings(db),
+    ...APPLICATION_TRACKS.map(track=>
+      db.collection(SERVICE_APPLICATION_COLLECTION).doc(applicationKey(track.id,id)).get())
    ]);
    const proof=evidenceStateFromDoc(evidence.data(),id,env,now());
-   return res.json({...restricted(env),proof,
+   return res.json({...restricted(env),proof,openings,
     cases:records.filter(x=>x.exists).map(x=>safeApplication(x.data()))});
   }catch{return denied(res,503,'Eigen sollicitaties tijdelijk niet beschikbaar')}
  });
@@ -98,19 +175,31 @@ export function installServiceApplicationRoutes(app,{
   try{application=cleanServiceApplication(req.body)}
   catch(e){return denied(res,e.status||400,e.message)}
   const id=req.serviceApplicant.id,db=dbFactory();
+  const track=trackForApplication(application.department,application.track);
   try{
+   if(!await trackOpen(db,track.id))
+    return denied(res,409,'Deze sollicitatie staat momenteel gesloten');
+   if(track.department==='politie'){
+    const source=await getSnapshot({forceRefresh:true,includeArchived:true});
+    if(source?.stale||!Array.isArray(source?.data))
+     return denied(res,503,'De politiepersoneelsbron is niet actueel');
+    const eligible=policeTrackEligibility(track.id,id,source.data);
+    if(!eligible.allowed)return denied(res,403,eligible.reason);
+   }
    const proofDoc=await db.collection(SERVICE_EVIDENCE_COLLECTION).doc(id).get();
    const proof=evidenceStateFromDoc(proofDoc.data(),id,env,now());
    if(!proof.eligible)return denied(res,422,
     'Minimaal 10 geverifieerde FiveM-uren en 5 dagen vereist; ontbrekende of oude bewijzen blokkeren indiening');
-   const key=applicationKey(application.department,id);
+   const key=applicationKey(track.id,id);
    const ref=db.collection(SERVICE_APPLICATION_COLLECTION).doc(key);
    const audit=ref.collection('audit').doc();
    const at=now().toISOString();
    await db.runTransaction(async tx=>{
+    const opening=await tx.get(db.collection(APPLICATION_OPENINGS_COLLECTION).doc(track.id));
     const old=await tx.get(ref);
-    if(old.exists)throw issue('Voor deze dienst bestaat al een sollicitatie',409);
-    tx.create(ref,{department:application.department,discordId:id,
+    if(!isOpen(opening.data()))throw issue('Deze sollicitatie is intussen gesloten',409);
+    if(old.exists)throw issue('Voor deze sollicitatie bestaat al een aanvraag',409);
+    tx.create(ref,{department:application.department,track:track.id,discordId:id,
      motivation:application.motivation,status:'submitted',revision:1,
      eligibilityVerifiedAt:proof.verifiedAt,createdAt:at,updatedAt:at,
      decisionReason:null,decidedBy:null});
@@ -118,17 +207,19 @@ export function installServiceApplicationRoutes(app,{
      evidenceCheckedAt:proof.verifiedAt,personnelRightsChanged:false});
    });
    return res.status(201).json({submitted:true,department:application.department,
-    status:'submitted',automaticPersonnelEntry:false,automaticDiscordRoles:false});
+    track:track.id,status:'submitted',
+    automaticPersonnelEntry:false,automaticDiscordRoles:false});
   }catch(e){return denied(res,e.status||503,e.status?e.message:'Sollicitatie kon niet worden opgeslagen')}
  });
  app.post('/api/service-applications/withdraw',ownDiscord,async(req,res)=>{
   if(!statusOpen(env))return denied(res,503,'Sollicitaties zijn nog gesloten');
-  const dept=req.body?.department;
-  if(Object.keys(req.body||{}).sort().join(',')!=='department'||
-    !SERVICE_APPLICATION_DEPARTMENTS.includes(dept))
-   return denied(res,400,'Kies de correcte hulpdienst');
+  const fields=Object.keys(req.body||{}).sort().join(',');
+  if(!['department','track'].includes(fields))
+   return denied(res,400,'Kies precies één geldige sollicitatie');
+  const track=applicationTrack(req.body?.track||req.body?.department);
+  if(!track)return denied(res,400,'Kies de correcte sollicitatie');
   const id=req.serviceApplicant.id,db=dbFactory(),ref=db.collection(SERVICE_APPLICATION_COLLECTION)
-   .doc(applicationKey(dept,id)),at=now().toISOString();
+   .doc(applicationKey(track.id,id)),at=now().toISOString();
   try{
    await db.runTransaction(async tx=>{
     const snap=await tx.get(ref),data=snap.data();
@@ -138,10 +229,11 @@ export function installServiceApplicationRoutes(app,{
     tx.create(ref.collection('audit').doc(),{action:'withdrawn',by:id,at,
      reason:'Op eigen verzoek ingetrokken',personnelRightsChanged:false});
    });
-   return res.json({withdrawn:true,department:dept,automaticPersonnelEntry:false});
+   return res.json({withdrawn:true,department:track.department,track:track.id,
+     automaticPersonnelEntry:false});
   }catch(e){return denied(res,e.status||503,e.status?e.message:'Intrekking kon niet worden opgeslagen')}
  });
- app.get('/api/service-applications/review',requireReviewer,reviewScope,async(req,res)=>{
+ app.get('/api/service-applications/review',requireManager,reviewScope,async(req,res)=>{
   try{
    const query=await dbFactory().collection(SERVICE_APPLICATION_COLLECTION)
     .where('department','==',req.serviceReviewer.dept).limit(101).get();
@@ -152,38 +244,44 @@ export function installServiceApplicationRoutes(app,{
     cases:rows,limited:query.size>100});
   }catch{return denied(res,503,'Beoordelingswachtrij niet beschikbaar')}
  });
- app.get('/api/service-applications/:dept/:discordId/history',
-  requireReviewer,reviewScope,async(req,res)=>{
+ app.get('/api/service-applications/:track/:discordId/history',
+  requireManager,reviewScope,async(req,res)=>{
    if(!ID.test(req.params.discordId))return denied(res,400,'Ongeldige kandidaat');
    try{
+    const track=applicationTrack(req.params.track);
+    if(!track)return denied(res,400,'Onbekende sollicitatie');
     const ref=dbFactory().collection(SERVICE_APPLICATION_COLLECTION)
-     .doc(applicationKey(req.params.dept,req.params.discordId));
+     .doc(applicationKey(track.id,req.params.discordId));
     const snap=await ref.get();
-    if(!snap.exists||snap.get('department')!==req.params.dept)
+    if(!snap.exists||snap.get('department')!==track.department||
+       (snap.get('track')||snap.get('department'))!==track.id)
      return denied(res,404,'Sollicitatie niet gevonden');
     const events=await ref.collection('audit').orderBy('at','desc').limit(40).get();
-    return res.json({department:req.params.dept,
+    return res.json({department:track.department,track:track.id,
      case:safeApplication(snap.data()),
      history:events.docs.map(x=>{const v=x.data();
       return {action:v.action,by:v.by,at:v.at,reason:v.reason}})});
    }catch{return denied(res,503,'Sollicitatiehistoriek niet beschikbaar')}
   });
- app.post('/api/service-applications/:dept/:discordId/decision',
-  requireReviewer,reviewScope,async(req,res)=>{
+ app.post('/api/service-applications/:track/:discordId/decision',
+  requireManager,reviewScope,async(req,res)=>{
    if(!req.serviceReviewer.canDecide)return denied(res,403,'Alleen bevoegde dienstleiding mag beslissen');
-   const {dept,discordId}=req.params;
-   if(!ID.test(discordId))return denied(res,400,'Ongeldige kandidaat');
+   const {track:trackId,discordId}=req.params;
+   const track=applicationTrack(trackId);
+   if(!track||!ID.test(discordId))return denied(res,400,'Ongeldige sollicitatie of kandidaat');
+   const dept=track.department;
    if(req.bpd.discordId===discordId)return denied(res,403,'Je kunt je eigen sollicitatie niet beoordelen');
    let decision;
    try{decision=cleanServiceDecision(req.body)}
    catch(e){return denied(res,e.status||400,e.message)}
    try{
     const db=dbFactory(),ref=db.collection(SERVICE_APPLICATION_COLLECTION)
-     .doc(applicationKey(dept,discordId));
+     .doc(applicationKey(track.id,discordId));
     const at=now().toISOString();
     const result=await db.runTransaction(async tx=>{
      const snap=await tx.get(ref),old=snap.data();
-     if(!snap.exists||old?.department!==dept||old.discordId!==discordId)
+     if(!snap.exists||old?.department!==dept||old.discordId!==discordId||
+       (old.track||old.department)!==track.id)
       throw issue('Sollicitatie niet gevonden',404);
      if(old.revision!==decision.expectedRevision)
       throw issue('Sollicitatie werd ondertussen gewijzigd, vernieuw eerst',409);
@@ -194,7 +292,7 @@ export function installServiceApplicationRoutes(app,{
      tx.create(ref.collection('audit').doc(),{action:decision.action,
       by:req.bpd.discordId,at,reason:decision.reason,from:old.status,to:status,
       personnelRightsChanged:false,personnelCreated:false,discordRolesChanged:false});
-     return {department:dept,status,revision:updated.revision};
+     return {department:dept,track:track.id,status,revision:updated.revision};
     });
     return res.json({...result,personnelCreated:false,discordRolesChanged:false});
    }catch(e){return denied(res,e.status||503,e.status?e.message:'Beoordeling kon niet worden opgeslagen')}

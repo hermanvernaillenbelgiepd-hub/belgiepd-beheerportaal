@@ -142,6 +142,7 @@
   const NAV=Object.freeze({
     home:{href:'/',icon:'⌂',label:'Startpagina',short:'Start'},
     personnel:{href:'/personeelsbeheer.html',icon:'♟',label:'Personeelslijst',short:'Personeel'},
+    applications:{href:'/sollicitatiecentrum.html',icon:'📋',label:'Sollicitatiecentrum',short:'Sollicitaties'},
     activity:{href:'/activiteitscentrum.html',icon:'◷',label:'Activiteitscentrum',short:'Activiteit'},
     organogram:{href:'/organogram-hierarchie.html',icon:'🌳',label:'Organogram',short:'Organogram'},
     dossiers:{href:'/dossiercentrum.html',icon:'▣',label:'Dossiercentrum',short:'Dossiers'},
@@ -160,7 +161,8 @@
   });
   const ICON_ROUTE=Object.freeze({
     '/':'house','/index.html':'house','/personeelsbeheer.html':'users',
-    '/personeelslijst.html':'users','/activiteitscentrum.html':'activity',
+    '/personeelslijst.html':'users','/sollicitatiecentrum.html':'clipboard-list',
+    '/sollicitatiebeheer.html':'clipboard-check','/activiteitscentrum.html':'activity',
     '/dossiercentrum.html':'folder-open','/organogram-hierarchie.html':'network',
     '/organogram.html':'network','/rollen-opleidingen.html':'graduation-cap',
     '/opleidingscentrum.html':'graduation-cap','/documentencentrum.html':'book-open',
@@ -211,7 +213,7 @@
       ...(label?[document.createTextNode(' '+label)]:[]));
   }
   applyTheme(currentTheme);
-  const SAFE=['home','personnel','organogram','education','calendar','leave','profile'];
+  const SAFE=['home','personnel','applications','organogram','education','calendar','leave','profile'];
   const currentPage=(href)=>{
     const target=new URL(href,window.location.origin).pathname;
     if(target===here)return true;
@@ -337,7 +339,8 @@
         {name:'Algemeen',paths:['/','/index.html','/discord-status.html','/meldingen.html','/verlofbeheer.html']},
         {name:'Personeel',paths:['/personeelsbeheer.html','/personeelslijst.html',
           '/organogram-hierarchie.html','/organogram.html','/opleidingscentrum.html',
-          '/rollen-opleidingen.html','/registraties.html']},
+          '/rollen-opleidingen.html','/registraties.html',
+          '/sollicitatiecentrum.html','/sollicitatiebeheer.html']},
         {name:'Operationeel',paths:['/activiteitscentrum.html','/dossiercentrum.html',
           '/burger-personeelsdossiers.html','/to-dienstbord.html',
           '/opleidingskalender.html','/weekrapporten.html']},
@@ -522,7 +525,7 @@
       // No inaccessible module may be constructed from a group heading.
       const groupCatalog=[
         ['Algemeen',['home','notifications','leave','profile']],
-        ['Personeel',['personnel','organogram','education','observations','citizen']],
+        ['Personeel',['personnel','applications','organogram','education','observations','citizen']],
         ['Operationeel',['activity','dossiers','to','calendar','reports']],
         ['Documenten',['documents']],
         ['Beheer',['center','admin']]
@@ -543,7 +546,7 @@
       renderQuick(items,top);
     }
     // Hide privileged links until the CURRENT authenticated user is checked.
-    show(['home','personnel','organogram','profile']);
+    show(['home','personnel','applications','organogram','profile']);
     addSmallBack();
     verifyIdentity(show);
   }
@@ -625,7 +628,7 @@
         const turn=++request;
         document.getElementById('bpdCitizenDossiersLink')?.remove();
         if(!user){clearNavView();showDeveloperReadOnlyLabel(false);
-          show(['home','personnel','organogram','profile']);return}
+          show(['home','personnel','applications','organogram','profile']);return}
         try{
           const saved=cachedNavView(user.uid);
           let context,member,citizen;

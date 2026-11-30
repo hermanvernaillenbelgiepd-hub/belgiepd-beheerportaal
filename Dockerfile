@@ -101,6 +101,7 @@ RUN node --test tests/activity-recovery-snapshots.test.js
 RUN node --test tests/bpd-player-activity-scope.test.js
 RUN node --test tests/candidate-precheck.test.js
 RUN node --test tests/service-applications-policy.test.js
+RUN node --test tests/application-tracks.test.js
 RUN node --test tests/service-applications-routes.test.js
 RUN node --test tests/request-provenance-flow.test.js
 RUN node --test tests/leave-dual-recipient-notices.test.js

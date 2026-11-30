@@ -49,8 +49,8 @@ html[data-bpd-theme="light"] .case-status{background:#e7eff8;color:#204668}
 html[data-bpd-theme="light"] .status{color:#204668;background:#e9f1fa}
 @media(max-width:650px){main{padding:15px 11px 50px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
 .panel{padding:12px}.controls{align-items:stretch}.controls>*{flex:1;min-width:0}}
-</style><link rel="stylesheet" href="/bpd-navigation.css"></head>
-<body>
+</style><link rel="stylesheet" href="/bpd-navigation.css"><!--bpdEarlyClass--><script>document.documentElement.classList.add('bpd-reference-ui');try{var t=localStorage.getItem('bpdPortalThemeV1');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-bpd-theme',t)}catch(e){}</script><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" id="bpdReferenceDashboardStyles" href="/bpd-reference-dashboard.css"><link rel="stylesheet" id="bpdAdaptiveLayoutStyles" href="/bpd-adaptive-layout.css"><link rel="stylesheet" id="bpdInterFont" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"><link rel="stylesheet" id="bpdModernStyles" href="/bpd-modern.css?v=20261124"><link rel="stylesheet" id="bpdUiIconStyles" href="/bpd-ui-icons.css"></head>
+<body><script>if(self===top)document.body.classList.add('bpd-shell')</script>
 <header><strong>BelgiëPD · Sollicitatiebeheer</strong>
 <nav><a href="/sollicitatiecentrum.html">Sollicitatiecentrum</a>
 <a href="/opleidingscentrum.html">Opleidingscentrum</a>
@@ -59,13 +59,26 @@ html[data-bpd-theme="light"] .status{color:#204668;background:#e9f1fa}
 <main>
 <h1>Beoordelingswachtrij</h1>
 <p>Per hulpdienst alleen de sollicitaties waarvoor je geverifieerde leidinggevende inzage hebt. Motivering en beslissingen worden afzonderlijk gelogd. Aanvaarding geeft <strong>geen automatische personeelsfiche, rang of Discord-rol</strong>.</p>
+<section class="panel" aria-label="Sollicitaties openen of sluiten">
+<h2>Sollicitaties openen / sluiten</h2>
+<p>Officierenkader of Korpsleiding voor politiespecialisaties, of de geverifieerde dienstleiding van de eigen hulpdienst. Een wijziging vraagt een reden en wordt gelogd. Openzetten kent geen bevoegdheden toe en omzeilt de FiveM-controle niet.</p>
+<div class="controls">
+<label>Sollicitatiecategorie<select id="openingTrack"><option value="">Categorie laden…</option></select></label>
+<button id="openingRefresh" class="action secondary" type="button">Status controleren</button>
+<button id="openingToggle" class="action" type="button" disabled>Openen / sluiten</button>
+</div>
+<p class="status" id="openingFeedback" aria-live="polite">Meld je aan om de bevoegdheid te controleren.</p>
+</section>
 <section class="panel" aria-label="Sollicitaties filteren">
 <div class="controls">
 <label>Hulpdienst<select id="department">
 <option value="brandweer">Brandweer</option>
 <option value="ambulance">Ambulance (AZLS)</option>
 <option value="depannage">Depannage</option>
+<option value="politie">Politie – specialisaties</option>
+<option value="burger">Burger</option>
 </select></label>
+<label>Categorie<select id="caseTrack"><option value="">Alle categorieën</option></select></label>
 <label>Status<select id="caseStatus">
 <option value="">Alle statussen</option>
 <option value="submitted">Ingediend</option>
@@ -98,7 +111,68 @@ const fmt=value=>typeof value==='string'&&Number.isFinite(Date.parse(value))?
   day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}):
  'Onbekend';
 let auth=null,authSdk=null,rows=[],canDecide=false,visibleCount=5,limited=false;
+let trackCatalog=[],openingState=null;
 function feedback(message){$('feedback').textContent=message}
+const ownDept=()=>String($('department').value);
+const trackTitle=id=>trackCatalog.find(t=>t.id===id)?.label||id;
+function updateTrackLists(){
+ const dept=ownDept(),tracks=trackCatalog.filter(t=>t.department===dept);
+ const openSelect=$('openingTrack'),reviewSelect=$('caseTrack');
+ const previous=openSelect.value,filter=reviewSelect.value;
+ openSelect.replaceChildren();reviewSelect.replaceChildren();
+ const all=document.createElement('option');all.value='';all.textContent='Alle categorieën';
+ reviewSelect.append(all);
+ for(const t of tracks){
+  const option=document.createElement('option');option.value=t.id;option.textContent=t.label;
+  openSelect.append(option);
+  const copy=option.cloneNode(true);reviewSelect.append(copy);
+ }
+ if(tracks.some(x=>x.id===previous))openSelect.value=previous;
+ if(tracks.some(x=>x.id===filter))reviewSelect.value=filter;
+}
+async function fetchTrackCatalog(){
+ try{
+  const res=await fetch('/api/service-applications/status',{cache:'no-store'});
+  if(!res.ok)throw Error('Sollicitatiecategorieën niet beschikbaar');
+  const data=await res.json();
+  trackCatalog=Array.isArray(data.tracks)?data.tracks:[];
+  updateTrackLists();
+ }catch(e){$('openingFeedback').textContent=e.message}
+}
+async function loadOpening(){
+ const track=$('openingTrack').value;
+ if(!track){$('openingToggle').disabled=true;return}
+ $('openingToggle').disabled=true;
+ try{
+  openingState=await api('openings?track='+encodeURIComponent(track));
+  const opened=openingState.open===true;
+  $('openingFeedback').textContent=trackTitle(track)+' · '+(opened?'OPEN':'GESLOTEN')+
+   ' · '+(openingState.technicalReady?'Technische sollicitatiecontrole actief':
+      'Technische sollicitatiecontrole nog NIET actief')+
+   ' · Revisie '+openingState.revision;
+  $('openingToggle').textContent=opened?'Deze sollicitatie sluiten':'Deze sollicitatie openen';
+  $('openingToggle').disabled=false;
+ }catch(error){openingState=null;$('openingFeedback').textContent=error.message}
+}
+async function toggleOpening(){
+ if(!openingState)return;
+ const track=openingState.track?.id,open=!openingState.open;
+ if(!track||track!==$('openingTrack').value)return;
+ const reason=prompt('Motivering voor '+(open?'openen':'sluiten')+' (10–500 tekens)');
+ if(reason===null)return;
+ if(reason.trim().length<10||reason.trim().length>500){
+  $('openingFeedback').textContent='Motivering moet 10–500 tekens bevatten.';return;
+ }
+ if(!confirm(trackTitle(track)+' '+(open?'openen':'sluiten')+'? '+
+   'Hierdoor worden nooit automatisch personeels- of Discord-rechten toegekend.'))return;
+ $('openingToggle').disabled=true;
+ try{
+  await api('openings','POST',{track,open,expectedRevision:openingState.revision,
+   reason:reason.trim()});
+  await loadOpening();
+ }catch(error){$('openingFeedback').textContent=error.message;
+   await loadOpening()}
+}
 async function api(path,method='GET',body){
  const current=auth?.currentUser;
  if(!current)throw Error('Meld je aan met je bevoegd portaalaccount');
@@ -112,7 +186,8 @@ async function api(path,method='GET',body){
  return result;
 }
 function render(){
- const filtered=rows.filter(x=>!$('caseStatus').value||x.status===$('caseStatus').value);
+ const filtered=rows.filter(x=>(!$('caseStatus').value||x.status===$('caseStatus').value)&&
+   (!$('caseTrack').value||(x.track||x.department)===$('caseTrack').value));
  const list=$('cases');list.replaceChildren();
  for(const state of ['submitted','reviewing','accepted','rejected'])
   $('count'+state[0].toUpperCase()+state.slice(1)).textContent=
@@ -121,7 +196,7 @@ function render(){
   const card=document.createElement('article');card.className='case';
   const head=document.createElement('div');head.className='case-head';
   const person=document.createElement('strong');
-  person.textContent='Kandidaat · '+item.discordId;
+  person.textContent=trackTitle(item.track||item.department)+' · Kandidaat '+item.discordId;
   const state=document.createElement('span');state.className='case-status';
   state.textContent=states[item.status]||item.status;
   head.append(person,state);card.append(head);
@@ -163,7 +238,7 @@ function render(){
 async function showHistory(item,card,button){
  button.disabled=true;
  try{
-  const data=await api(encodeURIComponent(item.department)+'/'+encodeURIComponent(item.discordId)+'/history');
+  const data=await api(encodeURIComponent(item.track||item.department)+'/'+encodeURIComponent(item.discordId)+'/history');
   const detail=document.createElement('details');detail.open=true;
   const summary=document.createElement('summary');summary.textContent='Beslissingshistoriek';
   detail.append(summary);
@@ -185,13 +260,14 @@ async function decide(item,action,button){
  if(!confirm('Beslissing voor kandidaat '+item.discordId+' bevestigen?'))return;
  button.disabled=true;
  try{
-  await api(encodeURIComponent(item.department)+'/'+encodeURIComponent(item.discordId)+
+  await api(encodeURIComponent(item.track||item.department)+'/'+encodeURIComponent(item.discordId)+
    '/decision','POST',{action,reason:clean,expectedRevision:item.revision});
   await load();
  }catch(error){feedback(error.message);button.disabled=false}
 }
 async function load(){
  $('refresh').disabled=true;$('overview').hidden=true;
+ await loadOpening();
  feedback('Bevoegdheden en sollicitatiedossiers controleren…');
  try{
   const dept=$('department').value;
@@ -213,7 +289,11 @@ async function load(){
  finally{$('refresh').disabled=false}
 }
 $('refresh').onclick=()=>void load();
-$('department').onchange=()=>void load();
+$('department').onchange=()=>{updateTrackLists();void load()}; 
+$('caseTrack').onchange=()=>{visibleCount=5;render()};
+$('openingTrack').onchange=()=>void loadOpening();
+$('openingRefresh').onclick=()=>void loadOpening();
+$('openingToggle').onclick=()=>void toggleOpening();
 $('caseStatus').onchange=()=>{visibleCount=5;render()};
 $('moreCases').onclick=()=>{visibleCount+=10;render()};
 (async()=>{
@@ -228,8 +308,9 @@ $('moreCases').onclick=()=>{visibleCount+=10;render()};
   setupPortalLogin({button:$('login'),auth,authModule:authSdk,config:conf,
    onError:e=>feedback(e.message)});
   authSdk.onAuthStateChanged(auth,user=>{
-   if(user)void load();
-   else{$('overview').hidden=true;rows=[];feedback('Meld je aan met het bevoegde dienstaccount.')}
+   if(user)void (async()=>{await fetchTrackCatalog();await load()})();
+   else{$('overview').hidden=true;rows=[];openingState=null;
+     $('openingToggle').disabled=true;feedback('Meld je aan met het bevoegde dienstaccount.')}
   });
  }catch(error){feedback(error.message)}
 })();
