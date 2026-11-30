@@ -77,8 +77,12 @@ export function installServiceApplicationRoutes(app,{
   if(!statusOpen(env))return req.method==='GET'?
    res.json({...restricted(env),cases:[],reviewer:false}):
    denied(res,503,'Sollicitaties zijn nog gesloten');
-  const trackId=String(req.params?.track||req.params?.dept||'');
-  const dept=String(req.query?.dept||applicationTrack(trackId)?.department||trackId);
+  const routeTrack=req.params?.track?applicationTrack(req.params.track):null;
+  if(req.params?.track&&!routeTrack)
+   return denied(res,400,'Ongeldige sollicitatiecategorie');
+  // Never let a ?dept query override the real department of a dossier path.
+  // Otherwise a service manager could request another service's candidate.
+  const dept=routeTrack?.department||String(req.query?.dept||req.params?.dept||'');
   if(!APPLICATION_DEPARTMENTS.includes(dept))
    return denied(res,400,'Ongeldige hulpdienst');
   let roster;
