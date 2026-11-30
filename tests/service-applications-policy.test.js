@@ -80,13 +80,15 @@ test('submissions have a strict audited transition and NEVER provision personnel
   ['rejected','start_review'],['withdrawn','accept']])
   assert.throws(()=>nextServiceApplicationStatus(state,action));
 });
-test('cross-service cadre and Corps reader do not become AZLS/AWV/ZONE approver',()=>{
+test('Verified Police command has explicit cross-service backup while junior cross-service grants do not',()=>{
  const base={uid:'discord:'+id,discordId:id,role:'korpsleiding',
   departments:['politie','ambulance'],departmentRoles:{politie:'korpsleiding',ambulance:'basiskader'},
   discordPoliceRank:'korpsleiding',dossierSourceFresh:true};
  const roster=[{dept:'ambulance',personId:id,call:'VPK10',rank:'Verpleegkundige'}];
  assert.equal(canViewServiceApplications(base,'ambulance',roster),true);
- assert.equal(canReviewServiceApplications(base,'ambulance',roster),false);
+ assert.equal(canReviewServiceApplications(base,'ambulance',roster),true);
+ assert.equal(canReviewServiceApplications({...base,discordPoliceRank:null},'ambulance',roster),false);
+ assert.equal(canReviewServiceApplications({...base,departmentRoles:{politie:'basiskader',ambulance:'basiskader'}},'ambulance',roster),false);
  const azls={...base,reportServiceRoles:{ambulanceAzls:true}};
  assert.equal(canReviewServiceApplications(azls,'ambulance',roster),true);
  const awv={uid:'discord:'+id,discordId:id,role:'officierenkader',
