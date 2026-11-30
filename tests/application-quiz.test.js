@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {publicApplicationQuestions,evaluateApplicationAnswers,cleanInteractiveApplication,
- TRAINING_REFUSAL_REASON} from '../src/application-quiz.js';
+ TRAINING_REFUSAL_REASON,countIntroductionSentences} from '../src/application-quiz.js';
 
 const departments=['politie','brandweer','ambulance','depannage','burger'];
 test('each department exposes exactly eight questions but never answer keys or scoring',()=>{
@@ -44,4 +44,32 @@ test('training willingness is an explicit boolean and refusal reason is determin
  assert.throws(()=>cleanInteractiveApplication({...body,applicantName:'x'},'depannage'));
  assert.throws(()=>cleanInteractiveApplication({...body,trainingWilling:true,quizAnswers:{}},'depannage'));
  assert.equal(cleanInteractiveApplication({applicantName:'Test Kandidaat',trainingWilling:false},'depannage').quiz,null);
+});
+
+test('Five-sentence presentation and age are validated; hierarchy answers are human-reviewed',()=>{
+ const quizAnswers=Object.fromEntries(publicApplicationQuestions('depannage').questions
+  .map(q=>[q.id,'B']));
+ const body={trainingWilling:true,applicantName:'Roleplay Kandidaat',applicantAge:19,
+  introduction:'Ik ben een nieuwe speler. Ik speel graag samen. Ik luister naar anderen. Ik kan rustig communiceren. Ik volg graag opleidingen.',
+  followsYoungerLeader:false,respectsHierarchy:false,
+  experienceLevel:'none',experienceDetails:'',expectations:'',strengths:'',quizAnswers};
+ assert.equal(countIntroductionSentences(body.introduction),5);
+ const record=cleanInteractiveApplication(body,'depannage');
+ assert.equal(record.applicantAge,19);
+ assert.equal(record.followsYoungerLeader,false);
+ assert.equal(record.respectsHierarchy,false);
+ assert.equal(record.quiz.total,8);
+ for(const invalid of [
+  {...body,applicantAge:1.5},
+  {...body,applicantAge:0},
+  {...body,applicantAge:121},
+  {...body,introduction:'Ik ben een speler. Ik leer veel. Ik werk graag samen.'},
+  {...body,followsYoungerLeader:null},
+  {...body,respectsHierarchy:undefined}
+ ])assert.throws(()=>cleanInteractiveApplication(invalid,'depannage'));
+ const refused=cleanInteractiveApplication({
+  applicantName:'Roleplay Kandidaat',trainingWilling:false},'depannage');
+ assert.equal(refused.applicantAge,null);
+ assert.equal(refused.introduction,'');
+ assert.equal(refused.quiz,null);
 });
