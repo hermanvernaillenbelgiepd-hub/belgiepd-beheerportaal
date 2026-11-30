@@ -72,7 +72,8 @@ async function withServer(options,run){
 const actor=()=>leader;
 const defaultMember=id=>({data:()=>({guildId:guild,roleIds:[],verifiedAt:now.valueOf()-60000})});
 const auth=token=>({uid:'discord:'+(token==='second'?other:id),
- bpdDiscord:true,bpdGuildId:guild,firebase:{sign_in_provider:'custom'}});
+ bpdDiscord:true,bpdGuildId:guild,auth_time:Math.floor(now.getTime()/1000)-3600,
+ firebase:{sign_in_provider:'custom'}});
 function options({active=true,db=mockDb(),getActor=actor}={}){
  if(active&&!db.docs.has('bpd_service_application_openings/depannage'))
   db.docs.set('bpd_service_application_openings/depannage',{
