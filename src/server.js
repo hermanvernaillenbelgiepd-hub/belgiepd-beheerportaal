@@ -292,6 +292,10 @@ const docs={
 };
 const auxiliaryPersonnelRanges={brandweerInfo:'BrandweerInfo!A1:M150'};
 const cache={expires:0,data:null,fetchedAt:null,pending:null,primary:false};
+// Coalesce concurrent, independently authorized read-only roster projections.
+// No completed result is cached here: a subsequent request always sees
+// current Firestore overlays. Explicit forceRefresh calls bypass this queue.
+const snapshotInFlight=new Map();
 const personnelLifecycleCache={until:0,docs:null,pending:null};
 function invalidatePersonnelLifecycle(){
  personnelLifecycleCache.until=0;personnelLifecycleCache.docs=null;
@@ -740,7 +744,20 @@ async function getSourceSnapshot(forceRefresh=false){
 }
 // Only read Firestore edits into shared personnel snapshots after the pilot is approved.
 // Read-only Sheets remain intact for rollback and comparison.
-async function getSnapshot({forceRefresh=false,includeArchived=false}={}){
+async function getSnapshot(options={}){
+ const opts={forceRefresh:options?.forceRefresh===true,
+   includeArchived:options?.includeArchived===true};
+ if(opts.forceRefresh)return buildSnapshot(opts);
+ const key=opts.includeArchived?'archive':'active';
+ const existing=snapshotInFlight.get(key);
+ if(existing)return existing;
+ const pending=buildSnapshot(opts).finally(()=>{
+   if(snapshotInFlight.get(key)===pending)snapshotInFlight.delete(key);
+ });
+ snapshotInFlight.set(key,pending);
+ return pending;
+}
+async function buildSnapshot({forceRefresh=false,includeArchived=false}={}){
   const base=await getSourceSnapshot(forceRefresh);
   const on=personnelDataEnabled(process.env);
   const [created,edits,specialties,rosterConfigs,identityAliases,policeSeries,identityNames]=await Promise.all([
