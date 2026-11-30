@@ -48,7 +48,14 @@ test('Atomic Firestore primary adoption preserves complete personnel baseline an
  assert.equal(migrated.primary,true);
  assert.equal(migrated.count,before.length);
  assert.equal(db.docs.get(PERSONNEL_PRIMARY_COLLECTION+'/_manifest').status,'complete');
+ assert.equal(db.docs.get(PERSONNEL_PRIMARY_COLLECTION+'/_manifest').version,2);
  const after=await readPrimaryPersonnelSource(db);
+ // Reordered nested Firestore object keys must not change the checksum.
+ const first=before[0],primaryRef=PERSONNEL_PRIMARY_COLLECTION+'/'+first.dept+'_'+first.personId;
+ const original=db.docs.get(primaryRef);
+ db.docs.set(primaryRef,Object.fromEntries(Object.entries(original).reverse()));
+ const reordered=await readPrimaryPersonnelSource(db);
+ assert.equal(reordered.rows.length,before.length);
  assert.equal(after.rows.length,before.length);
  assert.equal(after.rows[0].source,'firestore-primary');
  assert.ok(after.rows.every(r=>!('sourceCells' in r)));
