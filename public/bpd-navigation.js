@@ -717,7 +717,21 @@
     }catch{/* Navigation is non-authoritative; keep public links only. */}
   }
   function watchUnreadLeaveReturns(){
-    let count=0,unread=0,authenticated=null,requestSeq=0;
+    let count=0,unread=0,authenticated=null,requestSeq=0,reading=false,lastPoll=0;
+    const noticeCacheKey='bpdPortalNotificationCountsV1';
+    const noticeTtl=90*1000;
+    const restore=user=>{
+      try{
+        const saved=JSON.parse(sessionStorage.getItem(noticeCacheKey)||'null');
+        if(saved?.uid===user.uid&&Number.isInteger(saved.count)&&
+           Number.isInteger(saved.unread)&&Number.isFinite(saved.at)&&
+           Date.now()-saved.at>=0&&Date.now()-saved.at<noticeTtl){
+          count=Math.max(0,saved.count);unread=Math.max(0,saved.unread);
+          lastPoll=saved.at;return true;
+        }
+      }catch{/* Private browsing remains supported */}
+      return false;
+    };
     const mark=()=>{
       for(const link of document.querySelectorAll('a[href^="/meldingen.html"]')){
         const existing=link.querySelector('.bpd-action-warning');
@@ -731,8 +745,9 @@
         if(!existing)link.append(badge);
       }
     };
-    const poll=async()=>{
-      if(!authenticated)return;
+    const poll=async(force=false)=>{
+      if(!authenticated||reading||!force&&Date.now()-lastPoll<noticeTtl)return;
+      reading=true;lastPoll=Date.now();
       const seq=++requestSeq;
       try{
         const token=await authenticated.getIdToken();
@@ -769,8 +784,13 @@
           queue.add('leave-decision:'+x.id);personalUnread++;
         }
         count=queue.size;unread=personalUnread;mark();
-        setTimeout(mark,500);
+        try{
+          sessionStorage.setItem(noticeCacheKey,JSON.stringify({
+            uid:authenticated.uid,at:Date.now(),count,unread
+          }));
+        }catch{/* Private browsing remains supported */}
       }catch{/* Keep the last authorized marker until next refresh. */}
+      finally{reading=false}
     };
     (async()=>{
       try{
@@ -780,11 +800,20 @@
         if(!sdk.getApps().length)return;
         const authSdk=await import('https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js');
         authSdk.onAuthStateChanged(authSdk.getAuth(sdk.getApps()[0]),user=>{
-          authenticated=user;count=0;unread=0;mark();if(user)void poll();
+          authenticated=user;count=0;unread=0;
+          if(!user){lastPoll=0;try{sessionStorage.removeItem(noticeCacheKey)}catch{}}
+          else restore(user);
+          mark();
+          // Don't start seven independent notifications requests in the
+          // critical initial page-paint window or on each page navigation.
+          if(user)setTimeout(()=>{if(authenticated===user)void poll()},1400);
         });
         setInterval(()=>{if(authenticated&&document.visibilityState!=='hidden')void poll()},120000);
         window.addEventListener('focus',()=>{if(authenticated)void poll()});
-        window.addEventListener('bpd-notifications-refresh',()=>{if(authenticated)void poll()});
+        window.addEventListener('bpd-notifications-refresh',()=>{
+          lastPoll=0;try{sessionStorage.removeItem(noticeCacheKey)}catch{}
+          if(authenticated)void poll(true);
+        });
       }catch{/* The navigation remains usable when notices are offline. */}
     })();
     const region=document.querySelector('#bpdSidebar .bpd-side-links')||
