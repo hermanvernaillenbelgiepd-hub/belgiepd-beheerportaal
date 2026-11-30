@@ -116,6 +116,8 @@ test('applicant and reviewer pages are separate, closed by default and both pars
  const routes=read('src/service-applications-routes.js');
  assert.match(page,/applicationFormPanel/);assert.match(page,/applicationMotivation/);
  assert.match(page,/applicationSubmit/);assert.match(page,/sollicitatiebeheer\.html/);
+ assert.match(page,/service-opening/);assert.match(page,/renderServiceOpenings/);
+ assert.match(page,/Aanvaard is nog geen aanstelling/);
  assert.match(review,/countSubmitted/);assert.match(review,/moreCases/);
  assert.match(review,/id="caseSearch"/);assert.match(review,/id="matchSummary"/);
  assert.match(review,/application-history/);
