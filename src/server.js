@@ -12,6 +12,7 @@ import {discordBotToken} from './discord-bot-refresh.js';
 import {verifyGuildAuthorizationRoles} from './discord-guild-authorization.js';
 import {probeBelgiumPdDiscordUsers} from './bpd-discord-users-probe.js';
 import { discordPortalAccess } from './discord-portal-access.js';
+import {portalSessionAllowed} from './portal-session-policy.js';
 import {ensureVerifiedMiddleAccess,stillEligibleAutoCadre,AUTO_CADRE_SOURCE} from './verified-mid-cadre-access.js';
 import {ensureVerifiedRegularAccess,stillEligibleAutoRegular,AUTO_REGULAR_SOURCE} from './verified-regular-personnel-access.js';
 import {verifiedPoliceBasicRole,ensureVerifiedPoliceBasicAccess,autoPoliceBasicActive,hideUnverifiedAutoPoliceBasic} from './verified-police-basic-access.js';
@@ -342,6 +343,10 @@ async function requireUser(req,res,next){
   try {
     if (!getApps().length) initializeApp({credential:applicationDefault(),projectId:process.env.FIREBASE_PROJECT_ID});
     const verified=await getAuth().verifyIdToken(token);
+    // Firebase refreshes ID tokens automatically: enforce the ORIGINAL
+    // Discord auth_time, not the refreshed token's issued-at timestamp.
+    if(!portalSessionAllowed(verified))
+      return res.status(401).json({error:'Je Discord-sessie van 24 uur is verlopen. Meld je opnieuw aan met Discord.'});
     // Google-noodtoegang blijft bestaan. Discord krijgt enkel de bestaande,
     // persoonlijk gemapte rechten uit de allowlist; geen rollen op basis van ID alleen.
     let email,entry,discordId,discordMember=null,manualRoleRecovery=null,
