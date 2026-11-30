@@ -110,7 +110,7 @@ const fmt=value=>typeof value==='string'&&Number.isFinite(Date.parse(value))?
  new Date(value).toLocaleString('nl-BE',{timeZone:'Europe/Brussels',
   day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}):
  'Onbekend';
-let auth=null,authSdk=null,rows=[],canDecide=false,visibleCount=5,limited=false;
+let auth=null,authSdk=null,rows=[],canDecide=false,canOverride=false,visibleCount=5,limited=false;
 let trackCatalog=[],openingState=null;
 function feedback(message){$('feedback').textContent=message}
 const ownDept=()=>String($('department').value);
@@ -230,6 +230,23 @@ function render(){
     actions.append(button);
    }
   }
+  if(canOverride&&['reviewing','accepted','rejected'].includes(item.status)){
+   const override=document.createElement('select');
+   override.setAttribute('aria-label','Nieuwe beslissing voor '+item.discordId);
+   for(const [status,label] of [
+     ['reviewing','Opnieuw in behandeling'],
+     ['accepted','Aanvaarden'],
+     ['rejected','Afwijzen']
+   ]){
+     if(status===item.status)continue;
+     const option=document.createElement('option');option.value=status;
+     option.textContent=label;override.append(option);
+   }
+   const button=document.createElement('button');button.className='action reject';
+   button.type='button';button.textContent='Overrulen';
+   button.onclick=()=>void overrideDecision(item,override.value,button);
+   actions.append(override,button);
+  }
   card.append(actions);list.append(card);
  }
  $('moreCases').hidden=filtered.length<=visibleCount;
@@ -265,8 +282,29 @@ async function decide(item,action,button){
   await load();
  }catch(error){feedback(error.message);button.disabled=false}
 }
+async function overrideDecision(item,targetStatus,button){
+ if(!canOverride||!['reviewing','accepted','rejected'].includes(targetStatus)||
+    item.status===targetStatus)return;
+ const reason=prompt('Motivering voor overrulen (20–1000 tekens). De oorspronkelijke beslissing blijft in de historiek:');
+ if(reason===null)return;
+ if(reason.trim().length<20||reason.trim().length>1000){
+  feedback('Overrulen vereist een motivering van 20–1000 tekens.');return;
+ }
+ const confirmation='Sollicitatie '+trackTitle(item.track||item.department)+
+  ' van '+item.discordId+' overrulen van '+(states[item.status]||item.status)+
+  ' naar '+(states[targetStatus]||targetStatus)+'? Deze actie wordt volledig gelogd.';
+ if(!confirm(confirmation))return;
+ button.disabled=true;
+ try{
+  await api(encodeURIComponent(item.track||item.department)+'/'+
+   encodeURIComponent(item.discordId)+'/override','POST',
+   {targetStatus,reason:reason.trim(),expectedRevision:item.revision});
+  await load();
+ }catch(error){feedback(error.message);button.disabled=false}
+}
 async function load(){
  $('refresh').disabled=true;$('overview').hidden=true;
+ canOverride=false;
  await loadOpening();
  feedback('Bevoegdheden en sollicitatiedossiers controleren…');
  try{
@@ -277,10 +315,12 @@ async function load(){
    return;
   }
   rows=Array.isArray(data.cases)?data.cases:[];
-  canDecide=data.canDecide===true;limited=data.limited===true;
+  canDecide=data.canDecide===true;canOverride=data.canOverride===true;
+  limited=data.limited===true;
   visibleCount=5;
-  $('permission').textContent=canDecide?
-   'Je kunt beslissen over sollicitaties van deze hulpdienst. Een aanvaarding stelt niemand automatisch aan.':
+  $('permission').textContent=canOverride?
+   'Centrale back-upbevoegdheid: je mag alle diensten beoordelen en bestaande beslissingen gemotiveerd overrulen. Geen automatische personeelsrechten.':
+   canDecide?'Je kunt beslissen over sollicitaties van deze hulpdienst. Een aanvaarding stelt niemand automatisch aan.':
    'Inzage alleen. Beoordelingen zijn voorbehouden aan geverifieerde dienstleiding.';
   $('overview').hidden=false;
   feedback(rows.length+' dossiers voor deze hulpdienst'+(limited?' · resultaat begrensd tot 100':'')+'.');
