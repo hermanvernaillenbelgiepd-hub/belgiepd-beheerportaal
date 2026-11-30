@@ -145,5 +145,6 @@ export function publicServiceApplication(record){
    discordId:record.discordId,
   status:record.status,revision:record.revision,createdAt:record.createdAt||null,
   updatedAt:record.updatedAt||null,motivation:record.motivation||'',
-  decisionReason:record.decisionReason||null,decidedBy:record.decidedBy||null};
+  decisionReason:record.decisionReason||null,decidedBy:record.decidedBy||null,
+  interviewAt:record.interviewAt||null,interviewChannel:record.interviewChannel||null};
 }
