@@ -16,7 +16,14 @@ const cleanRow=row=>{
  delete safe.aliases;
  return {...safe,source:'firestore-primary'};
 };
-const fingerprint=rows=>createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+// Firestore does not guarantee JS object property insertion order on reads.
+// Hash recursively sorted object keys, preserving array order and exact values.
+const stable=value=>Array.isArray(value)?value.map(stable):
+ value&&typeof value==='object'?
+  Object.fromEntries(Object.keys(value).sort().map(key=>[key,stable(value[key])])):
+ value;
+const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const fingerprint=rows=>digest(stable(rows));
 export function validatePrimaryPersonnelRows(rows){
  if(!Array.isArray(rows)||rows.length<10||rows.length>MAX_PERSONNEL)
   throw Error('Personeelsmigratie: onvolledige of te grote basislijst');
@@ -40,7 +47,7 @@ export async function readPrimaryPersonnelSource(db){
  const manifest=await collection.doc(MANIFEST).get();
  if(!manifest.exists)return null;
  const header=manifest.data();
- if(header?.version!==1||header.status!=='complete'||
+ if(![1,2].includes(header?.version)||header.status!=='complete'||
     !Number.isSafeInteger(header.count)||header.count<10||
     header.count>MAX_PERSONNEL||!/^[a-f0-9]{64}$/.test(String(header.checksum||'')))
   throw Error('Firestore-personeelsbasis heeft geen geldige migratiemarkering');
@@ -50,7 +57,12 @@ export async function readPrimaryPersonnelSource(db){
  if(records.length!==header.count||results.size!==header.count+1)
   throw Error('Firestore-personeelsbasis is niet compleet');
  const prepared=validatePrimaryPersonnelRows(records.map(doc=>doc.data()));
- if(prepared.checksum!==header.checksum||
+ // Version 1 used insertion-order-sensitive JSON.stringify. Keep genuine
+ // v1 baselines readable if their original hash still validates; new v2
+ // manifests use canonical SHA-256 independent of Firestore field ordering.
+ const normalized=prepared.records.map(x=>x.person);
+ const checksum=header.version===1?digest(normalized):prepared.checksum;
+ if(checksum!==header.checksum||
     prepared.records.some((r,i)=>r.key!==records[i].id))
   throw Error('Firestore-personeelsbasis is niet consistent');
  return {rows:prepared.records.map(x=>x.person),count:records.length,
@@ -65,7 +77,7 @@ export async function createPrimaryPersonnelSource(db,legacyRows,now=new Date())
  const batch=db.batch();
  for(const entry of prepared.records)
   batch.create(collection.doc(entry.key),entry.person);
- batch.create(manifest,{status:'complete',version:1,
+ batch.create(manifest,{status:'complete',version:2,
   count:prepared.records.length,checksum:prepared.checksum,
   createdAt:now.toISOString(),source:'one-time-readonly-legacy-import',
   legacySheetsModified:false,permissionsModified:false,
