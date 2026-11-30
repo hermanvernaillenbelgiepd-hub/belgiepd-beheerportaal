@@ -1,5 +1,8 @@
 import {createHmac,timingSafeEqual} from 'node:crypto';
 import {mayReadFortnightReport} from './fortnight-report-policy.js';
+import {roleForDepartment} from './leave-policy.js';
+import {APPLICATION_DEPARTMENTS,applicationTrack,trackForApplication,canManageTrack}
+ from './application-tracks-policy.js';
 export const SERVICE_APPLICATION_DEPARTMENTS=Object.freeze(['brandweer','ambulance','depannage']);
 export const SERVICE_APPLICATION_COLLECTION='bpd_service_applications';
 export const SERVICE_EVIDENCE_COLLECTION='bpd_fivem_verified_playtime';
@@ -14,17 +17,19 @@ export const serviceApplicationsReady=env=>env?.BPD_ENABLE_SERVICE_APPLICATIONS=
  typeof env?.BPD_FIVEM_EVIDENCE_SECRET==='string'&&env.BPD_FIVEM_EVIDENCE_SECRET.length>=32;
 export const serviceEvidenceIngestReady=env=>serviceApplicationsReady(env)&&
  env.BPD_ENABLE_FIVEM_EVIDENCE_INGEST==='true';
-export const applicationKey=(dept,id)=>SERVICE_APPLICATION_DEPARTMENTS.includes(dept)&&ID.test(String(id||''))?
- dept+'_'+id:null;
+export const applicationKey=(track,id)=>applicationTrack(track)&&ID.test(String(id||''))?
+ track+'_'+id:null;
 export function cleanServiceApplication(body){
- if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>k!=='department'&&k!=='motivation'))
+ if(!body||typeof body!=='object'||Array.isArray(body)||
+   Object.keys(body).some(k=>!['department','motivation','track'].includes(k)))
   throw error('Onbekende velden in sollicitatie');
- if(!SERVICE_APPLICATION_DEPARTMENTS.includes(body.department))
-  throw error('Kies Brandweer, Ambulance of Depannage');
+ const track=trackForApplication(body.department,body.track);
+ if(!track)throw error('Kies een bestaande sollicitatie binnen de juiste hulpdienst');
  const motivation=typeof body.motivation==='string'?body.motivation.trim():'';
  if(motivation.length<40||motivation.length>3000||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(motivation))
   throw error('Motivering moet tussen 40 en 3000 tekens bevatten');
- return {department:body.department,motivation};
+ return {department:body.department,motivation,
+   ...(body.track===undefined?{}:{track:track.id})};
 }
 export function cleanServiceDecision(body){
  if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['action','reason','expectedRevision'].includes(k)))
@@ -44,9 +49,15 @@ export function nextServiceApplicationStatus(status,action){
  throw error('Deze beslissing past niet bij de huidige sollicitatiestatus',409);
 }
 export function canViewServiceApplications(actor,dept,roster=[]){
- if(!SERVICE_APPLICATION_DEPARTMENTS.includes(dept)||!actor)return false;
+ if(!APPLICATION_DEPARTMENTS.includes(dept)||!actor)return false;
  if(actor.uid!=='discord:'+actor.discordId)return false;
  if(actor.portalTechnicalMode===true&&actor.profileTechnicalAvailable===true&&actor.role==='beheerder')return true;
+ if(dept==='burger')return actor.citizenCouncilVerified===true||
+   (actor.role==='korpsleiding'&&roleForDepartment(actor,'politie')==='korpsleiding'&&
+     actor.discordPoliceRank==='korpsleiding');
+ if(dept==='politie')return actor.departments?.includes('politie')&&
+   ['officierenkader','korpsleiding'].includes(roleForDepartment(actor,'politie'))&&
+   ['officierenkader','korpsleiding'].includes(actor.discordPoliceRank);
  const fireLeader=dept==='brandweer'&&actor.departments?.includes('brandweer')&&
   actor.fireAccessLevel==='leadership'&&
   roster.filter(p=>p?.dept==='brandweer'&&p.personId===actor.discordId).length===1;
@@ -56,6 +67,8 @@ export function canReviewServiceApplications(actor,dept,roster=[]){
  if(!canViewServiceApplications(actor,dept,roster)||actor?.portalDeveloperReadOnly===true)
   return false;
  if(actor.portalTechnicalMode===true)return true;
+ if(dept==='politie'||dept==='burger')
+   return canManageTrack(actor,dept==='politie'?'politie_motard':'burger',roster)===true;
  if(!actor.departments?.includes(dept))return false;
  const people=roster.filter(p=>p?.dept===dept&&p.personId===actor.discordId);
  if(people.length!==1)return false;
@@ -105,7 +118,8 @@ export function evaluateSignedServiceEvidence(data,id,secret,now=new Date()){
 }
 export function publicServiceApplication(record){
  if(!record||typeof record!=='object')return null;
- return {department:record.department,discordId:record.discordId,
+ return {department:record.department,track:record.track||record.department,
+   discordId:record.discordId,
   status:record.status,revision:record.revision,createdAt:record.createdAt||null,
   updatedAt:record.updatedAt||null,motivation:record.motivation||'',
   decisionReason:record.decisionReason||null,decidedBy:record.decidedBy||null};
