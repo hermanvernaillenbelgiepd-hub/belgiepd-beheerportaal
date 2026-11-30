@@ -94,6 +94,7 @@ import {readPoliceSeriesAssignments} from './police-series-store.js';
 import {overlayPoliceSeriesAssignments} from './police-series-policy.js';
 import {installPersonnelLifecycleRoutes} from './personnel-lifecycle-routes.js';
 import {PERSONNEL_IDENTITY_NAMES,projectCanonicalPersonnelNames} from './personnel-identity-policy.js';
+import {readPrimaryPersonnelSource,createPrimaryPersonnelSource} from './personnel-primary-source.js';
 import {installPersonnelReturnReviewRoutes} from './personnel-return-review-routes.js';
 import {PERSONNEL_LIFECYCLE_COLLECTION,lifecycleKey,overlayPersonnelLifecycle} from './personnel-lifecycle-policy.js';
 import {installPersonnelActivityRoutes} from './personnel-activity-routes.js';
@@ -280,8 +281,9 @@ app.use('/api',async(req,res,next)=>{
  }
 });
 installRoleRoutes(app,{getSnapshot,onSpecialtyChanged:()=>{cache.expires=0;}});
-// The live personnel view remains sourced from Sheets during the transition.
- // Including citizens in the snapshot does NOT re-enable retired citizen dossiers.
+// Firestore is the permanent primary source. The historical normalized
+ // sheet baseline is adopted ONCE without overwriting existing Firestore edits.
+ // Including citizens in the snapshot does NOT re-enable retired dossiers.
 const allDepts=['politie','brandweer','ambulance','depannage','burger'];
 const docs={
   politie:'POLITIE!A3:R300', ambulance:'AMBULANCE!A3:K150',
@@ -289,7 +291,7 @@ const docs={
   burger:'BURGERS!A3:H180'
 };
 const auxiliaryPersonnelRanges={brandweerInfo:'BrandweerInfo!A1:M150'};
-const cache={expires:0,data:null,fetchedAt:null,pending:null};
+const cache={expires:0,data:null,fetchedAt:null,pending:null,primary:false};
 const personnelLifecycleCache={until:0,docs:null,pending:null};
 function invalidatePersonnelLifecycle(){
  personnelLifecycleCache.until=0;personnelLifecycleCache.docs=null;
@@ -681,15 +683,58 @@ async function queryLive(){
   return plan.records.map(row=>({...row.personnel,source:'google-sheets',
     sourceRow:row.sourceRow}));
 }
-async function getSourceSnapshot(forceRefresh=false){
-  if(!forceRefresh&&cache.data && Date.now()<cache.expires) return {data:cache.data,fetchedAt:cache.fetchedAt,stale:false};
-  if(!cache.pending){
-    cache.pending=queryLive().then(rows=>{cache.data=rows;cache.fetchedAt=new Date().toISOString();cache.expires=Date.now()+cacheMs;}).finally(()=>{cache.pending=null});
+async function queryPreferredPersonnelSource(){
+  // Fictitious fixtures never migrate into production Firestore.
+  if(process.env.BPD_TEST_FIXTURES==='true')
+    return {rows:await queryLive(),primary:false};
+  const db=getFirestore(),existing=await readPrimaryPersonnelSource(db);
+  if(existing)return existing;
+  // Only for the first, validated adoption. The retired Sheet is read-only
+  // and is NEVER queried again after the complete Firestore manifest exists.
+  const legacy=await queryLive();
+  try{
+    const adopted=await createPrimaryPersonnelSource(db,legacy);
+    console.info('Firestore-personeelsbasis gecontroleerd en geactiveerd',
+      'records='+adopted.count);
+    return adopted;
+  }catch(error){
+    // Concurrent first requests may race to create the same atomic batch.
+    // Re-read the winner before allowing any fallback to the old source.
+    try{
+      const winner=await readPrimaryPersonnelSource(db);
+      if(winner)return winner;
+    }catch{/* Incomplete or unavailable data must never be treated as primary. */}
+    console.warn('Firestore-personeelsbasis nog niet geactiveerd:',
+      typeof error?.code==='string'?error.code.slice(0,40):'broncontrole');
+    // Keep serving the unchanged overlay-aware roster; no half migration.
+    return {rows:legacy,primary:false};
   }
-  try {await cache.pending;return {data:cache.data,fetchedAt:cache.fetchedAt,stale:false};}
-  catch(err){
-    console.error('Sheets synchronisatie mislukt:',err.code||err.message||'fout');
-    if(cache.data) return {data:cache.data,fetchedAt:cache.fetchedAt,stale:true};
+}
+async function getSourceSnapshot(forceRefresh=false){
+  // The committed Firestore historical baseline is immutable. A protected
+  // mutation still re-reads CURRENT Firestore edits/lifecycle in getSnapshot;
+  // forceRefresh must not re-download an unmaintained Google sheet.
+  if(cache.data && Date.now()<cache.expires &&
+     (!forceRefresh||cache.primary))
+    return {data:cache.data,fetchedAt:cache.fetchedAt,
+      source:cache.primary?'firestore-primary':'legacy-backup',stale:false};
+  if(!cache.pending){
+    cache.pending=queryPreferredPersonnelSource().then(result=>{
+      cache.data=result.rows;
+      cache.primary=result.primary===true;
+      cache.fetchedAt=new Date().toISOString();
+      cache.expires=Date.now()+cacheMs;
+    }).finally(()=>{cache.pending=null});
+  }
+  try{
+    await cache.pending;
+    return {data:cache.data,fetchedAt:cache.fetchedAt,
+      source:cache.primary?'firestore-primary':'legacy-backup',stale:false};
+  }catch(err){
+    console.warn('Personeelsbasis niet beschikbaar:',
+      typeof err?.code==='string'?err.code.slice(0,40):'broncontrole');
+    if(cache.data)return {data:cache.data,fetchedAt:cache.fetchedAt,
+      source:cache.primary?'firestore-primary':'legacy-backup',stale:true};
     throw err;
   }
 }
@@ -819,7 +864,7 @@ app.get('/api/data',requireUser,async(req,res)=>{
     res.json({mode:'live-readonly',role:req.bpd.role,departments:req.bpd.departments,
       fetchedAt:snap.fetchedAt,stale:snap.stale,
       employees:snap.data.filter(p=>req.bpd.departments.includes(p.dept))});
-  }catch(_err){res.status(503).json({error:'Google Sheets kon niet worden gelezen. Controleer serviceaccount en API-toegang.'});}
+  }catch(_err){res.status(503).json({error:'De personeelsbron is momenteel niet beschikbaar. Controleer de Firestore-basis.'});}
 });
 // Dossierlinks zijn gevoeliger dan gewone personeelsgegevens.
 // Nooit meesturen met /api/data. Alleen rollen met expliciet beheerrecht mogen de link opvragen.
