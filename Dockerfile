@@ -99,6 +99,7 @@ RUN node --test tests/activity-status-drilldown.test.js
 RUN node --test tests/activity-ping-review-flow.test.js
 RUN node --test tests/activity-recovery-snapshots.test.js
 RUN node --test tests/bpd-player-activity-scope.test.js
+RUN node --test tests/portal-login-performance-audit.test.js
 RUN node --test tests/candidate-precheck.test.js
 RUN node --test tests/service-applications-policy.test.js
 RUN node --test tests/application-tracks.test.js

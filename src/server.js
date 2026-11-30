@@ -134,11 +134,25 @@ import {PERSONNEL_EDITS_COLLECTION,mergePersonnelEdits,canReadPersonnelSubject,i
 import {isPolice9xx,verifiedOfficerCadre,verifiedCorpsSelfDossier} from './verified-police-cadre.js';
 import {CREATED_PERSONNEL_COLLECTION,asCreatedPersonnel,personnelDataEnabled} from './personnel-create.js';
 import {publicStaticCacheControl} from './static-cache-policy.js';
+import {slowApiLogEntry} from './request-performance.js';
 import {applyPortalSecurityHeaders} from './security-headers-policy.js';
 const dir=path.dirname(fileURLToPath(import.meta.url));
 const app=express();
 app.disable('x-powered-by');
 app.use((_req,res,next)=>{applyPortalSecurityHeaders(res);next();});
+// Log only the service category and elapsed time of slow API responses.
+// Full paths may contain Discord IDs and must never be logged.
+app.use((req,res,next)=>{
+ const started=process.hrtime.bigint();
+ res.once('finish',()=>{
+  if(!req.path.startsWith('/api/'))return;
+  const elapsedMs=Number(process.hrtime.bigint()-started)/1e6;
+  const message=slowApiLogEntry({path:req.path,method:req.method,
+   elapsedMs,statusCode:res.statusCode});
+  if(message)console.warn(message);
+ });
+ next();
+});
 // Applicant intake has been retired from this deployment. Keep historical
 // Firestore data intact for audit; the retired public HTML cannot be served.
 app.get(['/burgerdossier.html','/solliciteren.html'],(_req,res)=>
