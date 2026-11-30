@@ -40,5 +40,6 @@ test('training willingness is an explicit boolean and refusal reason is determin
  assert.equal(cleaned.trainingWilling,true);
  assert.throws(()=>cleanInteractiveApplication({...body,trainingWilling:null},'depannage'));
  assert.throws(()=>cleanInteractiveApplication({...body,applicantName:'x'},'depannage'));
- assert.throws(()=>cleanInteractiveApplication({...body,quizAnswers:{}},'depannage'));
+ assert.throws(()=>cleanInteractiveApplication({...body,trainingWilling:true,quizAnswers:{}},'depannage'));
+ assert.equal(cleanInteractiveApplication({applicantName:'Test Kandidaat',trainingWilling:false},'depannage').quiz,null);
 });
