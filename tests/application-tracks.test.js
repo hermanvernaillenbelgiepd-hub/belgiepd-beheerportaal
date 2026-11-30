@@ -51,11 +51,12 @@ test('Police officer/corps only in their own service can operate specialist open
  assert.equal(canManageTrack(policeOfficer,'politie_motard',[person]),true);
  assert.equal(canManageTrack(corps,'politie_to',[person]),true);
  assert.equal(canManageTrack({...policeOfficer,discordPoliceRank:null},'politie_to',[person]),false);
+ assert.equal(canManageTrack({...policeOfficer,discordPoliceRank:null},'ambulance',[]),null);
  assert.equal(canManageTrack({...policeOfficer,departmentRoles:{politie:'basiskader'}},'politie_to',[person]),false);
  assert.equal(canManageTrack({...policeOfficer,portalDeveloperReadOnly:true},'politie_to',[person]),false);
  assert.equal(canManageTrack({...policeOfficer,uid:'discord:'+id+'0'},'politie_to',[person]),false);
- assert.equal(canManageTrack(policeOfficer,'ambulance',[person]),null);
- assert.equal(canManageTrack(policeOfficer,'burger',[person]),false);
+ assert.equal(canManageTrack(policeOfficer,'ambulance',[person]),true);
+ assert.equal(canManageTrack(policeOfficer,'burger',[person]),true);
  const raad={uid:'discord:'+id,discordId:id,departments:['burger'],
    role:'basiskader',departmentRoles:{burger:'basiskader'},citizenCouncilVerified:true};
  assert.equal(canManageTrack(raad,'burger',[]),true);
