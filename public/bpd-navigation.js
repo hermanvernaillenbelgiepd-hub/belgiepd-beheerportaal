@@ -725,12 +725,18 @@
             const result=await user.getIdTokenResult();
             const started=Date.parse(result.authTime);
             const remaining=24*60*60*1000-(Date.now()-started);
+            const endDiscordSession=async()=>{
+              if(auth.currentUser?.uid!==user.uid)return;
+              try{await authSdk.signOut(auth)}finally{
+                // Clear any previously displayed protected personnel details.
+                if(location.pathname!=='/discord-status.html')
+                  location.replace('/discord-status.html');
+              }
+            };
             if(!Number.isFinite(started)||remaining<=0){
-              await authSdk.signOut(auth);return;
+              await endDiscordSession();return;
             }
-            expiryTimer=setTimeout(()=>{
-              if(auth.currentUser?.uid===user.uid)void authSdk.signOut(auth);
-            },remaining);
+            expiryTimer=setTimeout(()=>void endDiscordSession(),remaining);
           }catch{/* Server-side 24-hour check remains authoritative. */}
         }
         return renderVerifiedNavigation(user);
