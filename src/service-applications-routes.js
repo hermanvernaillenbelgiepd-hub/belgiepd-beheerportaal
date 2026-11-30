@@ -245,6 +245,29 @@ export function installServiceApplicationRoutes(app,{
  });
  app.get('/api/service-applications/review',requireManager,reviewScope,async(req,res)=>{
   try{
+   // Exact private lookup is independent of the 100-item queue cap.
+   // Always authorize the requested department first via reviewScope.
+   const searchId=req.query?.discordId;
+   if(searchId!==undefined){
+    if(typeof searchId!=='string'||!ID.test(searchId))
+     return denied(res,400,'Geef een volledig geldig Discord-ID op');
+    const dept=req.serviceReviewer.dept;
+    const tracks=APPLICATION_TRACKS.filter(track=>track.department===dept);
+    const results=await Promise.all(tracks.map(track=>dbFactory()
+      .collection(SERVICE_APPLICATION_COLLECTION).doc(applicationKey(track.id,searchId)).get()));
+    const rows=results.flatMap((snap,i)=>{
+     if(!snap.exists)return [];
+     const item=snap.data(),track=tracks[i];
+     if(item?.department!==dept||item.discordId!==searchId||
+        (item.track||item.department)!==track.id)return [];
+     const result=safeApplication(item);
+     return result?[result]:[];
+    });
+    return res.json({...restricted(env),department:dept,reviewer:true,
+     canDecide:req.serviceReviewer.canDecide,
+     canOverride:req.serviceReviewer.canOverride,cases:rows,limited:false,
+     exactSearch:true});
+   }
    const query=await dbFactory().collection(SERVICE_APPLICATION_COLLECTION)
     .where('department','==',req.serviceReviewer.dept).limit(101).get();
    const rows=query.docs.slice(0,100).map(x=>safeApplication(x.data()))
