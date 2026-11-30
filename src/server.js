@@ -544,7 +544,8 @@ async function requireUser(req,res,next){
     const personnelRankAction=req.path==='/api/personnel/overview'||
       /^\/api\/personnel\/politie\/\d{15,22}\/rank-change$/.test(req.path)||
       req.path.startsWith('/api/police-promotions/')||
-      req.path.startsWith('/api/personnel-lifecycle/');
+      req.path.startsWith('/api/personnel-lifecycle/')||
+      req.path.startsWith('/api/service-applications/openings');
     const policeScoped=departmentRoles.politie;
     // An approved Police service role is the scope. The independent guild
     // proof is refreshed even for a Board/technical dual appointment whose
@@ -1078,7 +1079,9 @@ installOwnDutyTimesRoutes(app,{requireUser});
 installScopedDutyTimesRoutes(app,{requireUser:requireDossierUser,getSnapshot});
 installScopedPlayerActivityRoutes(app,{requireUser:requireDossierUser,getSnapshot});
 installCandidatePrecheckRoutes(app);
-installServiceApplicationRoutes(app,{requireReviewer:requireDossierUser,getSnapshot});
+installServiceApplicationRoutes(app,{
+ requireReviewer:requireDossierUser,requireManager:requireUser,getSnapshot
+});
 installActivityRecoveryRoutes(app,{requireUser:requireDossierUser,getSnapshot});
 installActivityPingReviewRoutes(app,{requireUser:requireDossierUser,getSnapshot});
 installVisualDesignRoutes(app,{requireUser});
