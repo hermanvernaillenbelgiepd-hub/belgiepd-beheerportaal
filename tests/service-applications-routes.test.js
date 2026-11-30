@@ -200,3 +200,46 @@ test('personal withdrawal is permitted before decision and creates no appointmen
   assert.equal(state.status,'withdrawn');
  });
 });
+
+test('Department opening controls are scoped, audited, fail closed and do not auto-provision',async()=>{
+ const db=mockDb();
+ const optionsForService=options({db});
+ await withServer(optionsForService,async api=>{
+  let r=await api('openings?track=depannage');
+  assert.equal(r.status,200);assert.equal(r.data.open,true);
+  assert.equal(r.data.revision,1);
+  r=await api('openings?track=politie_to');
+  assert.equal(r.status,403);
+  r=await api('openings?track=burger');
+  assert.equal(r.status,403);
+  r=await api('openings','POST',{track:'depannage',open:false,expectedRevision:1,
+   reason:'De selectieperiode is beëindigd'});
+  assert.equal(r.status,200);assert.equal(r.data.open,false);
+  assert.equal(db.docs.get('bpd_service_application_openings/depannage').revision,2);
+  const again=await api('openings','POST',{track:'depannage',open:true,expectedRevision:1,
+   reason:'Deze aanvraag is te laat'});
+  assert.equal(again.status,409);
+  r=await api('submit','POST',{department:'depannage',motivation:'x'.repeat(80)});
+  assert.equal(r.status,409,'Closed track never accepts even a valid identity');
+  r=await api('openings','POST',{track:'depannage',open:true,expectedRevision:2,
+   reason:'De selectie start opnieuw'});
+  assert.equal(r.status,200);assert.equal(r.data.open,true);
+  assert.ok([...db.docs.keys()].some(k=>
+   k.startsWith('bpd_service_application_openings/depannage/audit/')));
+  assert.equal([...db.docs.keys()].some(k=>k.startsWith('bpd_portal_users/')),false);
+ });
+});
+test('Unknown and unapproved tracks remain closed by default',async()=>{
+ const db=mockDb();
+ await withServer(options({db}),async api=>{
+  let r=await api('status');
+  assert.equal(r.status,200);
+  assert.equal(r.data.openings.burger.open,false);
+  assert.equal(r.data.openings.politie_to.open,false);
+  assert.equal(r.data.openings.depannage.open,true);
+  r=await api('submit','POST',{department:'burger',track:'burger',
+    motivation:'Ik wil als burger graag bijdragen aan de servergemeenschap en regels leren.'});
+  assert.equal(r.status,409);
+  assert.equal([...db.docs.keys()].some(x=>x.startsWith('bpd_service_applications/')),false);
+ });
+});
