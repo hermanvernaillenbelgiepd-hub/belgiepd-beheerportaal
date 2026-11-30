@@ -5,9 +5,9 @@
 <style>
 :root{font-family:Inter,system-ui,"Segoe UI",Arial,sans-serif;background:#0c192c;color:#e9f2ff}
 *{box-sizing:border-box}body{margin:0;background:#0c192c;color:#e9f2ff}
-a{color:#a8ceff}button,select{font:inherit}button{cursor:pointer}
+a{color:#a8ceff}button,select,input{font:inherit}button{cursor:pointer}
 button:disabled{opacity:.5;cursor:not-allowed}
-button:focus-visible,select:focus-visible{outline:3px solid #88baff;outline-offset:3px}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #88baff;outline-offset:3px}
 header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
  padding:16px 23px;background:#142941;border-bottom:1px solid #3a5572}
 header nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
@@ -17,7 +17,7 @@ p{line-height:1.5;color:#c5d7ec}small{font-size:12px;color:#bdd0e8}
 .panel{background:#152b45;border:1px solid #3f5879;border-radius:10px;padding:17px;margin:14px 0}
 .controls{display:flex;align-items:end;flex-wrap:wrap;gap:12px}
 .controls label{display:grid;gap:5px;font-size:12px;font-weight:700}
-select{min-width:190px;max-width:100%;background:#10263d;color:#fff;border:1px solid #6085ae;
+select,input[type="search"]{min-width:190px;max-width:100%;background:#10263d;color:#fff;border:1px solid #6085ae;
  padding:10px;border-radius:8px}
 .action{border:1px solid #6e94c7;background:#3162c8;color:#fff;padding:9px 13px;
  border-radius:8px;font-size:13px;font-weight:700;min-height:37px}
@@ -43,7 +43,7 @@ html[data-bpd-theme="light"] body{background:#f4f7fc;color:#1a314b}
 html[data-bpd-theme="light"] header{background:#e6eef7;border-color:#b9cfe2}
 html[data-bpd-theme="light"] :is(.panel,.case,.metric){background:#fff;border-color:#bdd0e4}
 html[data-bpd-theme="light"] :is(p,small,.case .note){color:#425c7b}
-html[data-bpd-theme="light"] select{color:#16334c;background:#fff}
+html[data-bpd-theme="light"] select,html[data-bpd-theme="light"] input[type="search"]{color:#16334c;background:#fff}
 html[data-bpd-theme="light"] .action.secondary{color:#214768}
 html[data-bpd-theme="light"] .case-status{background:#e7eff8;color:#204668}
 html[data-bpd-theme="light"] .status{color:#204668;background:#e9f1fa}
@@ -87,6 +87,8 @@ html[data-bpd-theme="light"] .status{color:#204668;background:#e9f1fa}
 <option value="rejected">Afgewezen</option>
 <option value="withdrawn">Ingetrokken</option>
 </select></label>
+<label>Zoek kandidaat (Discord-ID)<input id="caseSearch" type="search" inputmode="numeric" autocomplete="off" placeholder="Volledig Discord-ID" aria-label="Filter op Discord-ID of zoek een volledig ID"></label>
+<button id="caseSearchButton" class="action secondary" type="button">Zoek volledig ID</button>
 <button id="refresh" class="action" type="button">Vernieuwen</button>
 </div>
 <p id="feedback" class="status" role="status" aria-live="polite">Meld je aan met het bevoegde dienstaccount.</p>
@@ -98,6 +100,7 @@ html[data-bpd-theme="light"] .status{color:#204668;background:#e9f1fa}
 <div class="metric"><small>Afgewezen</small><strong id="countRejected">0</strong></div>
 </div>
 <p id="permission" class="status"></p>
+<p id="matchSummary" role="status" aria-live="polite"></p>
 <div id="cases" class="cases"></div>
 <button class="action secondary" id="moreCases" type="button" hidden>Meer tonen</button>
 </div>
@@ -186,9 +189,18 @@ async function api(path,method='GET',body){
  return result;
 }
 function render(){
+ const search=$('caseSearch').value.trim();
  const filtered=rows.filter(x=>(!$('caseStatus').value||x.status===$('caseStatus').value)&&
-   (!$('caseTrack').value||(x.track||x.department)===$('caseTrack').value));
+   (!$('caseTrack').value||(x.track||x.department)===$('caseTrack').value)&&
+   (!search||String(x.discordId||'').includes(search)));
+ $('matchSummary').textContent=filtered.length+' passende dossiers van '+rows.length+
+   ' geladen'+(limited?' (maximaal 100 geladen; verfijn je selectie)':'')+'.';
  const list=$('cases');list.replaceChildren();
+ if(!filtered.length){
+  const empty=document.createElement('p');empty.className='status';
+  empty.textContent='Geen dossiers binnen deze selectie. Pas de filters aan of vernieuw.';
+  list.append(empty);
+ }
  for(const state of ['submitted','reviewing','accepted','rejected'])
   $('count'+state[0].toUpperCase()+state.slice(1)).textContent=
    String(rows.filter(x=>x.status===state).length);
@@ -253,10 +265,12 @@ function render(){
  $('moreCases').textContent='Toon meer ('+(filtered.length-visibleCount)+')';
 }
 async function showHistory(item,card,button){
+ const existing=card.querySelector('.application-history');
+ if(existing){existing.remove();return}
  button.disabled=true;
  try{
   const data=await api(encodeURIComponent(item.track||item.department)+'/'+encodeURIComponent(item.discordId)+'/history');
-  const detail=document.createElement('details');detail.open=true;
+  const detail=document.createElement('details');detail.className='application-history';detail.open=true;
   const summary=document.createElement('summary');summary.textContent='Beslissingshistoriek';
   detail.append(summary);
   for(const event of data.history||[]){
@@ -313,7 +327,10 @@ async function load(){
  feedback('Bevoegdheden en sollicitatiedossiers controleren…');
  try{
   const dept=$('department').value;
-  const data=await api('review?dept='+encodeURIComponent(dept));
+  const search=$('caseSearch').value.trim();
+  const exactId=/^\d{15,22}$/.test(search)?search:null;
+  const data=await api('review?dept='+encodeURIComponent(dept)+
+    (exactId?'&discordId='+encodeURIComponent(exactId):''));
   if(data.enabled!==true){
    feedback('Sollicitaties zijn nog gesloten. De beoordelingswachtrij wordt pas actief zodra de vertrouwde FiveM-bron is vrijgegeven.');
    return;
@@ -327,7 +344,9 @@ async function load(){
    canDecide?'Je kunt beslissen over sollicitaties van deze hulpdienst. Een aanvaarding stelt niemand automatisch aan.':
    'Inzage alleen. Beoordelingen zijn voorbehouden aan geverifieerde dienstleiding.';
   $('overview').hidden=false;
-  feedback(rows.length+' dossiers voor deze hulpdienst'+(limited?' · resultaat begrensd tot 100':'')+'.');
+  feedback(data.exactSearch===true?
+   'Zoekresultaat voor het volledige Discord-ID: '+rows.length+' dossier(s).':
+   rows.length+' dossiers voor deze hulpdienst'+(limited?' · resultaat begrensd tot 100':'')+'.');
   render();
  }catch(error){feedback(error.message)}
  finally{$('refresh').disabled=false}
@@ -339,6 +358,17 @@ $('openingTrack').onchange=()=>void loadOpening();
 $('openingRefresh').onclick=()=>void loadOpening();
 $('openingToggle').onclick=()=>void toggleOpening();
 $('caseStatus').onchange=()=>{visibleCount=5;render()};
+$('caseSearch').addEventListener('input',()=>{visibleCount=5;render()});
+$('caseSearchButton').onclick=()=>{
+ const search=$('caseSearch').value.trim();
+ if(search&&!/^\d{15,22}$/.test(search)){
+  feedback('Geef het volledige Discord-ID (15–22 cijfers) op, of wis de zoekterm om de wachtrij te laden.');return;
+ }
+ void load();
+};
+$('caseSearch').addEventListener('keydown',event=>{
+ if(event.key==='Enter'){event.preventDefault();$('caseSearchButton').click()}
+});
 $('moreCases').onclick=()=>{visibleCount+=10;render()};
 (async()=>{
  try{

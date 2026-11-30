@@ -35,6 +35,10 @@ button:focus-visible,a:focus-visible{outline:3px solid #85b9ff;outline-offset:3p
 .service:hover,.service:focus-visible{border-color:#8dbeff}
 .service[aria-pressed="true"]{background:#294c79;outline:2px solid #9bc9ff}
 .service strong{display:block;margin-bottom:6px}.service small{color:#c1cee0}
+.service-opening{display:block;margin-top:8px;font-size:12px;font-weight:700;color:#e9d39b}
+.service-opening[data-open="true"]{color:#77dfb2}
+html[data-bpd-theme="light"] .service-opening{color:#725a31}
+html[data-bpd-theme="light"] .service-opening[data-open="true"]{color:#12684d}
 .steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;list-style:none;padding:0}
 .steps li{background:#1a3552;padding:13px;border-radius:9px;line-height:1.5;font-size:13px}
 .steps li strong{display:block;margin-bottom:5px}
@@ -143,7 +147,21 @@ const notes={
 let selectedDept='politie',selectedTrack='politie_motard';
 let workflow={enabled:false,proof:{verified:false},cases:[],openings:{},tracks:[]};
 let publicTracks=[];
+let publicOpeningState={enabled:false,openings:{}};
 let workflowAuthenticated=false;
+function renderServiceOpenings(){
+ for(const button of document.querySelectorAll('[data-dept]')){
+  const dept=button.dataset.dept;
+  const opened=publicTracks.filter(t=>t.department===dept&&
+   publicOpeningState.enabled===true&&publicOpeningState.openings?.[t.id]?.open===true);
+  let label=button.querySelector('.service-opening');
+  if(!label){label=document.createElement('span');label.className='service-opening';button.append(label)}
+  label.dataset.open=String(opened.length>0);
+  label.textContent=opened.length===0?'Geen open sollicitaties':
+   opened.length===1?'1 categorie geopend':opened.length+' categorieën geopend';
+ }
+}
+renderServiceOpenings();
 document.querySelectorAll('[data-dept]').forEach(button=>button.addEventListener('click',()=>{
  const dept=button.dataset.dept;
  selectedDept=dept;
@@ -185,11 +203,13 @@ async function loadPublicApplicationStatus(){
     if(!response.ok)throw Error('Status tijdelijk niet bereikbaar');
     const state=await response.json();
     publicTracks=Array.isArray(state.tracks)?state.tracks:[];
+    publicOpeningState={enabled:state.enabled===true,openings:state.openings||{}};
+    renderServiceOpenings();
     if(!workflowAuthenticated)workflow.tracks=publicTracks;
     const active=state.enabled===true&&publicTracks.filter(track=>
       state.openings?.[track.id]?.open===true);
     $('applicationOpeningTitle').textContent=active?.length?
-      'Sollicitaties geopend: '+active.map(t=>t.label).join(', ')+'.':
+      active.length+' sollicitatiecategorie'+(active.length===1?' is':'ën zijn')+' momenteel geopend.':
       'Sollicitaties zijn momenteel niet geopend.';
     $('applicationOpeningDescription').textContent=active?.length?
       'Je hebt geen bestaande dienstrol of personeelsfiche nodig voor een algemene instroomsollicitatie. Voor politiespecialisaties is een actieve politieaanstelling vereist. Elke aanvraag vergt geverifieerde FiveM-gegevens; aanvaarding kent geen rechten of roepnummer toe.':
@@ -254,6 +274,16 @@ function renderServiceWorkflow(){
   if(item.decisionReason){
    const note=document.createElement('p');
    note.textContent='Beslissing: '+item.decisionReason;card.append(note);
+  }
+  if(item.status==='accepted'){
+   const next=document.createElement('p');
+   next.textContent='Aanvaard is nog geen aanstelling: bevoegde leiding regelt afzonderlijk de personeelsregistratie en eventuele stage en basisopleidingen.';
+   card.append(next);
+  }
+  if(['rejected','withdrawn'].includes(item.status)){
+   const next=document.createElement('p');
+   next.textContent='Dit dossier blijft bewaard. Neem voor eventuele verdere stappen contact op met de bevoegde leiding.';
+   card.append(next);
   }
   if(['submitted','reviewing'].includes(item.status)){
    const withdraw=document.createElement('button');
