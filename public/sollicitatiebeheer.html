@@ -5,7 +5,7 @@
 <style>
 :root{font-family:Inter,system-ui,"Segoe UI",Arial,sans-serif;background:#0c192c;color:#e9f2ff}
 *{box-sizing:border-box}body{margin:0;background:#0c192c;color:#e9f2ff}
-a{color:#a8ceff}button,select,input{font:inherit}button{cursor:pointer}
+a{color:#a8ceff}button,select,input,textarea{font:inherit}button{cursor:pointer}
 button:disabled{opacity:.5;cursor:not-allowed}
 button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #88baff;outline-offset:3px}
 header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
@@ -17,7 +17,7 @@ p{line-height:1.5;color:#c5d7ec}small{font-size:12px;color:#bdd0e8}
 .panel{background:#152b45;border:1px solid #3f5879;border-radius:10px;padding:17px;margin:14px 0}
 .controls{display:flex;align-items:end;flex-wrap:wrap;gap:12px}
 .controls label{display:grid;gap:5px;font-size:12px;font-weight:700}
-select,input[type="search"]{min-width:190px;max-width:100%;background:#10263d;color:#fff;border:1px solid #6085ae;
+select,input[type="search"],input[type="text"],input[type="datetime-local"],textarea{min-width:190px;max-width:100%;background:#10263d;color:#fff;border:1px solid #6085ae;
  padding:10px;border-radius:8px}
 .action{border:1px solid #6e94c7;background:#3162c8;color:#fff;padding:9px 13px;
  border-radius:8px;font-size:13px;font-weight:700;min-height:37px}
@@ -25,7 +25,7 @@ select,input[type="search"]{min-width:190px;max-width:100%;background:#10263d;co
 .action.reject{background:#7a2c3d;border-color:#b26776}
 .status{padding:12px;border:1px solid #728bac;background:#203e5c;border-radius:9px;
  margin-top:13px;line-height:1.5;font-size:13px}
-.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin:14px 0}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:9px;margin:14px 0}
 .metric{border:1px solid #3f5879;background:#1c3856;border-radius:9px;padding:12px}
 .metric strong{display:block;font-size:24px;margin-top:3px}
 .metric small{display:block}
@@ -38,12 +38,17 @@ select,input[type="search"]{min-width:190px;max-width:100%;background:#10263d;co
 .case summary{cursor:pointer;font-weight:700;font-size:13px}
 .case .note{white-space:pre-wrap;overflow-wrap:anywhere;color:#e1ecfa;font-size:13px}
 .case .actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 0}
+.interview-form{display:grid;gap:10px;border:1px solid #4d7193;border-radius:8px;padding:13px;margin:9px 0}
+.interview-form label{display:grid;gap:5px;font-weight:600;font-size:13px}
+.interview-form .actions{margin:0}
+.interview-form textarea{min-height:72px;width:100%;padding:10px}
 #moreCases{margin:12px 0 0}
 html[data-bpd-theme="light"] body{background:#f4f7fc;color:#1a314b}
 html[data-bpd-theme="light"] header{background:#e6eef7;border-color:#b9cfe2}
 html[data-bpd-theme="light"] :is(.panel,.case,.metric){background:#fff;border-color:#bdd0e4}
 html[data-bpd-theme="light"] :is(p,small,.case .note){color:#425c7b}
-html[data-bpd-theme="light"] select,html[data-bpd-theme="light"] input[type="search"]{color:#16334c;background:#fff}
+html[data-bpd-theme="light"] select,html[data-bpd-theme="light"] input{color:#16334c;background:#fff}
+html[data-bpd-theme="light"] textarea{color:#16334c;background:#fff}
 html[data-bpd-theme="light"] .action.secondary{color:#214768}
 html[data-bpd-theme="light"] .case-status{background:#e7eff8;color:#204668}
 html[data-bpd-theme="light"] .status{color:#204668;background:#e9f1fa}
@@ -83,6 +88,7 @@ html[data-bpd-theme="light"] .status{color:#204668;background:#e9f1fa}
 <option value="">Alle statussen</option>
 <option value="submitted">Ingediend</option>
 <option value="reviewing">In behandeling</option>
+<option value="interview">Gespreksronde</option>
 <option value="accepted">Aanvaard</option>
 <option value="rejected">Afgewezen</option>
 <option value="withdrawn">Ingetrokken</option>
@@ -96,6 +102,7 @@ html[data-bpd-theme="light"] .status{color:#204668;background:#e9f1fa}
 <div class="metrics">
 <div class="metric"><small>Nieuw</small><strong id="countSubmitted">0</strong></div>
 <div class="metric"><small>In behandeling</small><strong id="countReviewing">0</strong></div>
+<div class="metric"><small>Gespreksronde</small><strong id="countInterview">0</strong></div>
 <div class="metric"><small>Aanvaard</small><strong id="countAccepted">0</strong></div>
 <div class="metric"><small>Afgewezen</small><strong id="countRejected">0</strong></div>
 </div>
@@ -107,7 +114,7 @@ html[data-bpd-theme="light"] .status{color:#204668;background:#e9f1fa}
 </section></main>
 <script type="module">
 const $=id=>document.getElementById(id);
-const states={submitted:'Ingediend',reviewing:'In behandeling',accepted:'Aanvaard',
+const states={submitted:'Ingediend',reviewing:'In behandeling',interview:'Gespreksronde',accepted:'Aanvaard',
  rejected:'Afgewezen',withdrawn:'Ingetrokken'};
 const fmt=value=>typeof value==='string'&&Number.isFinite(Date.parse(value))?
  new Date(value).toLocaleString('nl-BE',{timeZone:'Europe/Brussels',
@@ -201,7 +208,7 @@ function render(){
   empty.textContent='Geen dossiers binnen deze selectie. Pas de filters aan of vernieuw.';
   list.append(empty);
  }
- for(const state of ['submitted','reviewing','accepted','rejected'])
+ for(const state of ['submitted','reviewing','interview','accepted','rejected'])
   $('count'+state[0].toUpperCase()+state.slice(1)).textContent=
    String(rows.filter(x=>x.status===state).length);
  for(const item of filtered.slice(0,visibleCount)){
@@ -220,6 +227,22 @@ function render(){
   const summary=document.createElement('summary');summary.textContent='Motivering bekijken';
   const note=document.createElement('p');note.className='note';note.textContent=item.motivation||'—';
   details.append(summary,note);
+  if(Number.isSafeInteger(item.applicantAge)){
+   const age=document.createElement('p');age.className='note';age.textContent='Opgegeven leeftijd: '+item.applicantAge+' jaar';
+   details.append(age);
+  }
+  if(item.introduction){
+   const intro=document.createElement('p');intro.className='note';
+   intro.textContent='Persoonlijke voorstelling: '+item.introduction;details.append(intro);
+  }
+  for(const [label,value] of [
+   ['Bevelen van jongere leidinggevende opvolgen',item.followsYoungerLeader],
+   ['Respect voor de hiërarchie',item.respectsHierarchy]]){
+   if(typeof value!=='boolean')continue;
+   const answer=document.createElement('p');answer.className='note';
+   answer.textContent=label+': '+(value?'JA':'NEE');
+   details.append(answer);
+  }
   if(item.experienceLevel){
    const experience=document.createElement('p');experience.className='note';
    experience.textContent='Ervaring: '+({none:'Geen eerdere ervaring',
@@ -253,6 +276,19 @@ function render(){
    }
    card.append(quiz);
   }
+  if(item.interviewAt||item.interviewChannel){
+   const appointment=document.createElement('small');
+   appointment.textContent='Gespreksafspraak: '+
+    (item.interviewAt?fmt(item.interviewAt):'Tijdstip nog te bepalen')+
+    (item.interviewChannel?' · '+item.interviewChannel:'');
+   card.append(appointment);
+  }
+  if(item.interviewNotes){
+   const internal=document.createElement('details');
+   const summary=document.createElement('summary');summary.textContent='Interne gespreksnotities (alleen bevoegd kader)';
+   const note=document.createElement('p');note.className='note';note.textContent=item.interviewNotes;
+   internal.append(summary,note);card.append(internal);
+  }
   if(item.decisionReason){
    const previous=document.createElement('small');
    previous.textContent='Laatste beslissing: '+item.decisionReason;card.append(previous);
@@ -266,21 +302,26 @@ function render(){
    const allowed=item.status==='submitted'?[
     ['start_review','In behandeling nemen'],['reject','Afwijzen']
    ]:item.status==='reviewing'?[
+    ['start_interview','Gespreksronde plannen'],
+    ['accept','Aanvaarden'],['reject','Afwijzen']
+   ]:item.status==='interview'?[
+    ['complete_interview','Gesprek afgerond'],
     ['accept','Aanvaarden'],['reject','Afwijzen']
    ]:[];
    for(const [action,label] of allowed){
     const button=document.createElement('button');button.type='button';
     button.className='action'+(action==='reject'?' reject':'');
     button.textContent=label;
-    button.onclick=()=>void decide(item,action,button);
+    button.onclick=()=>action==='start_interview'?openInterviewPanel(item,card):void decide(item,action,button);
     actions.append(button);
    }
   }
-  if(canOverride&&['reviewing','accepted','rejected'].includes(item.status)){
+  if(canOverride&&['reviewing','interview','accepted','rejected'].includes(item.status)){
    const override=document.createElement('select');
    override.setAttribute('aria-label','Nieuwe beslissing voor '+item.discordId);
    for(const [status,label] of [
      ['reviewing','Opnieuw in behandeling'],
+     ['interview','Gespreksronde'],
      ['accepted','Aanvaarden'],
      ['rejected','Afwijzen']
    ]){
@@ -320,9 +361,46 @@ async function showHistory(item,card,button){
   card.append(detail);
  }catch(error){feedback(error.message)}finally{button.disabled=false}
 }
+function openInterviewPanel(item,card){
+ const existing=card.querySelector('.interview-form');
+ if(existing){existing.remove();return}
+ const form=document.createElement('div');form.className='interview-form';
+ const create=(label,type,placeholder='')=>{
+  const wrap=document.createElement('label');
+  const caption=document.createElement('span');caption.textContent=label;
+  const control=type==='textarea'?document.createElement('textarea'):document.createElement('input');
+  if(type!=='textarea')control.type=type;
+  control.placeholder=placeholder;wrap.append(caption,control);form.append(wrap);
+  return control;
+ };
+ const date=create('Datum en tijd (optioneel)','datetime-local');
+ const channel=create('Kanaal/locatie (optioneel)','text','Bijvoorbeeld Discord – wachtkamer AZLS');
+ channel.maxLength=120;
+ const explanation=create('Bericht voor de kandidaat (verplicht)','textarea','Je bent uitgenodigd voor een gespreksronde.');
+ explanation.maxLength=1000;
+ const row=document.createElement('div');row.className='actions';
+ const send=document.createElement('button');send.type='button';send.className='action';send.textContent='Uitnodiging registreren';
+ const cancel=document.createElement('button');cancel.type='button';cancel.className='action secondary';cancel.textContent='Annuleren';
+ cancel.onclick=()=>form.remove();
+ send.onclick=async()=>{
+  const reason=explanation.value.trim();
+  if(reason.length<10||reason.length>1000){feedback('Vul een bericht van 10–1000 tekens in.');return}
+  if(!confirm('Gespreksronde registreren voor DC-ID '+item.discordId+'?'))return;
+  const interviewAt=date.value?new Date(date.value).toISOString():undefined;
+  send.disabled=true;
+  try{
+   await api(encodeURIComponent(item.track||item.department)+'/'+encodeURIComponent(item.discordId)+
+    '/decision','POST',{action:'start_interview',reason,expectedRevision:item.revision,
+     ...(interviewAt?{interviewAt}:{}),
+     ...(channel.value.trim()?{interviewChannel:channel.value.trim()}:{})});
+   await load();
+  }catch(error){feedback(error.message);send.disabled=false}
+ };
+ row.append(send,cancel);form.append(row);card.append(form);
+}
 async function decide(item,action,button){
  const reason=prompt('Motivering voor '+(action==='accept'?'aanvaarden':
-  action==='reject'?'afwijzen':'in behandeling nemen')+' (10–1000 tekens)');
+  action==='reject'?'afwijzen':action==='complete_interview'?'gespreksronde afronden (interne notitie)':'in behandeling nemen')+' (10–1000 tekens)');
  if(reason===null)return;
  const clean=reason.trim();
  if(clean.length<10||clean.length>1000){feedback('Vul een motivering van 10–1000 tekens in.');return}
@@ -335,7 +413,7 @@ async function decide(item,action,button){
  }catch(error){feedback(error.message);button.disabled=false}
 }
 async function overrideDecision(item,targetStatus,button){
- if(!canOverride||!['reviewing','accepted','rejected'].includes(targetStatus)||
+ if(!canOverride||!['reviewing','interview','accepted','rejected'].includes(targetStatus)||
     item.status===targetStatus)return;
  const reason=prompt('Motivering voor overrulen (20–1000 tekens). De oorspronkelijke beslissing blijft in de historiek:');
  if(reason===null)return;
