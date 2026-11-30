@@ -646,7 +646,8 @@
       if(!apps.length)return;
       const authSdk=await import('https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js');
       let request=0;
-      authSdk.onAuthStateChanged(authSdk.getAuth(apps[0]),async user=>{
+      const auth=authSdk.getAuth(apps[0]);
+      const renderVerifiedNavigation=async user=>{
         const turn=++request;
         document.getElementById('bpdCitizenDossiersLink')?.remove();
         if(!user){clearNavView();showDeveloperReadOnlyLabel(false);
@@ -713,7 +714,35 @@
           if(context?.visible===true)pages.push('admin');
           showVerified([...new Set(pages)]);
         }catch{if(turn===request)show(SAFE)}
-      });
+      };
+      // Firebase refreshes technical ID tokens; the user-facing session is
+      // measured from authTime and never extended past 24 hours.
+      let expiryTimer;
+      const onIdentityChange=async user=>{
+        clearTimeout(expiryTimer);
+        if(user?.uid?.startsWith('discord:')){
+          try{
+            const result=await user.getIdTokenResult();
+            const started=Date.parse(result.authTime);
+            const remaining=24*60*60*1000-(Date.now()-started);
+            if(!Number.isFinite(started)||remaining<=0){
+              await authSdk.signOut(auth);return;
+            }
+            expiryTimer=setTimeout(()=>{
+              if(auth.currentUser?.uid===user.uid)void authSdk.signOut(auth);
+            },remaining);
+          }catch{/* Server-side 24-hour check remains authoritative. */}
+        }
+        return renderVerifiedNavigation(user);
+      };
+      authSdk.onAuthStateChanged(auth,onIdentityChange);
+      // Keep navigation current during a long open page without OAuth prompts.
+      setInterval(()=>{
+        if(auth.currentUser&&document.visibilityState==='visible'){
+          clearNavView();
+          void renderVerifiedNavigation(auth.currentUser);
+        }
+      },60*1000);
     }catch{/* Navigation is non-authoritative; keep public links only. */}
   }
   function watchUnreadLeaveReturns(){
