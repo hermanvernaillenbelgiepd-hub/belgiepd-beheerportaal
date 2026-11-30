@@ -22,7 +22,9 @@ export const applicationKey=(track,id)=>applicationTrack(track)&&ID.test(String(
  track+'_'+id:null;
 export function cleanServiceApplication(body){
  if(!body||typeof body!=='object'||Array.isArray(body)||
-   Object.keys(body).some(k=>!['department','motivation','track'].includes(k)))
+   Object.keys(body).some(k=>!['department','motivation','track','applicantName',
+    'trainingWilling','experienceLevel','experienceDetails','expectations',
+    'strengths','quizAnswers'].includes(k)))
   throw error('Onbekende velden in sollicitatie');
  const track=trackForApplication(body.department,body.track);
  if(!track)throw error('Kies een bestaande sollicitatie binnen de juiste hulpdienst');
