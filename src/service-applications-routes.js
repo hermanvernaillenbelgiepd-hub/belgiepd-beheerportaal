@@ -37,6 +37,11 @@ function safeReviewerApplication(data){
   experienceDetails:data.experienceDetails||'',
   expectations:data.expectations||'',strengths:data.strengths||'',
   trainingWilling:data.trainingWilling??null,
+  applicantAge:data.applicantAge??null,
+  introduction:data.introduction||'',
+  followsYoungerLeader:data.followsYoungerLeader??null,
+  respectsHierarchy:data.respectsHierarchy??null,
+  interviewNotes:data.interviewNotes||null,
   quizSummary:data.quiz?.total?{total:data.quiz.total,
    correctCount:data.quiz.correctCount,version:data.quiz.version}:null,
   quizChoices:data.quiz?.answers?publicApplicationQuestions(data.department).questions.map(q=>({
@@ -236,6 +241,10 @@ export function installServiceApplicationRoutes(app,{
     const rejected=interactive.trainingWilling===false;
     tx.create(ref,{department:application.department,track:track.id,discordId:id,
      motivation:application.motivation,applicantName:interactive.applicantName,
+     applicantAge:interactive.applicantAge,introduction:interactive.introduction,
+     followsYoungerLeader:interactive.followsYoungerLeader,
+     respectsHierarchy:interactive.respectsHierarchy,
+     interviewAt:null,interviewChannel:null,interviewNotes:null,
      experienceLevel:interactive.experienceLevel,
      experienceDetails:interactive.experienceDetails,
      expectations:interactive.expectations,strengths:interactive.strengths,
@@ -268,7 +277,7 @@ export function installServiceApplicationRoutes(app,{
   try{
    await db.runTransaction(async tx=>{
     const snap=await tx.get(ref),data=snap.data();
-    if(!snap.exists||!['submitted','reviewing'].includes(data?.status))
+    if(!snap.exists||!['submitted','reviewing','interview'].includes(data?.status))
      throw issue('Deze sollicitatie kan niet meer worden ingetrokken',409);
     tx.update(ref,{status:'withdrawn',revision:(data.revision||0)+1,updatedAt:at});
     tx.create(ref.collection('audit').doc(),{action:'withdrawn',by:id,at,
@@ -356,11 +365,24 @@ export function installServiceApplicationRoutes(app,{
      if(old.revision!==decision.expectedRevision)
       throw issue('Sollicitatie werd ondertussen gewijzigd, vernieuw eerst',409);
      const status=nextServiceApplicationStatus(old.status,decision.action);
+     // Interview observations are internal; only a neutral status is sent
+     // back to candidates. The audit retains the full staff reasoning.
+     const internal=decision.action==='complete_interview';
      const updated={status,revision:old.revision+1,updatedAt:at,
-      decisionReason:decision.reason,decidedBy:req.bpd.discordId};
+      decisionReason:internal?'Gespreksronde afgerond; beoordeling wordt voortgezet.':decision.reason,
+      decidedBy:req.bpd.discordId,
+      ...(decision.action==='start_interview'?{
+       interviewAt:decision.interviewAt||null,
+       interviewChannel:decision.interviewChannel||null
+      }:{}),
+      ...(internal?{interviewNotes:decision.reason}:{})};
      tx.update(ref,updated);
      tx.create(ref.collection('audit').doc(),{action:decision.action,
       by:req.bpd.discordId,at,reason:decision.reason,from:old.status,to:status,
+      ...(decision.action==='start_interview'?{
+       interviewAt:decision.interviewAt||null,
+       interviewChannel:decision.interviewChannel||null
+      }:{}),
       personnelRightsChanged:false,personnelCreated:false,discordRolesChanged:false});
      return {department:dept,track:track.id,status,revision:updated.revision};
     });
@@ -382,7 +404,7 @@ export function installServiceApplicationRoutes(app,{
    const body=req.body;
    if(!body||typeof body!=='object'||Array.isArray(body)||
       Object.keys(body).sort().join(',')!=='expectedRevision,reason,targetStatus'||
-      !['reviewing','accepted','rejected'].includes(body.targetStatus)||
+      !['reviewing','interview','accepted','rejected'].includes(body.targetStatus)||
       !Number.isSafeInteger(body.expectedRevision)||body.expectedRevision<1||
       typeof body.reason!=='string'||body.reason.trim().length<20||
       body.reason.trim().length>1000||
@@ -398,7 +420,7 @@ export function installServiceApplicationRoutes(app,{
       throw issue('Sollicitatie niet gevonden',404);
      if(before.revision!==body.expectedRevision)
       throw issue('Sollicitatie intussen gewijzigd; vernieuw eerst het dossier',409);
-     if(!['reviewing','accepted','rejected'].includes(before.status)||
+     if(!['reviewing','interview','accepted','rejected'].includes(before.status)||
         before.status===body.targetStatus)
       throw issue('Alleen een bestaande beslissing kan naar een andere status worden overruled',409);
      const updated={status:body.targetStatus,revision:before.revision+1,
