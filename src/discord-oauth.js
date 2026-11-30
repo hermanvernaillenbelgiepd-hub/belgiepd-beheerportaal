@@ -6,6 +6,7 @@ import { discordConfig, isDiscordId, validReturnTo } from './discord-utils.js';
 import {discordBotToken,botRefreshAllowed,botRefreshTooSoon,verifiedBotMember} from './discord-bot-refresh.js';
 import {firebaseDiagnostic} from './firebase-diagnostics.js';
 import {recognizeRoles} from './role-catalog.js';
+import {discordSessionFresh} from './portal-session-policy.js';
 import {PORTAL_LOGIN_AUDIT_COLLECTION,portalDiscordLoginAudit} from './portal-login-audit-policy.js';
 
 const B = bytes => Buffer.from(bytes).toString('base64url');
@@ -155,6 +156,8 @@ export function installDiscordOAuth(app){
     let id,decoded,snapshot;
     try{
       decoded=await appAuth().verifyIdToken(bearer);
+      if(!discordSessionFresh(decoded))
+        return res.status(401).json({error:'Je Discord-sessie van 24 uur is verlopen'});
       id=decoded.uid?.startsWith('discord:')?decoded.uid.slice(8):'';
       if(!isDiscordId(id))return res.status(403).json({error:'Gebruik je eigen Discord-login'});
       snapshot=await getFirestore().collection('bpd_discord_auth').doc(id).get();
@@ -202,6 +205,8 @@ export function installDiscordOAuth(app){
     let decoded;
     try{
       decoded=await appAuth().verifyIdToken(match[1]);
+      if(!discordSessionFresh(decoded))
+        return res.status(401).json({error:'Je Discord-sessie van 24 uur is verlopen'});
     }catch(e){
       const code=typeof e?.code==='string'&&/^(auth|app)\/[a-z-]+$/.test(e.code)?
         e.code:'auth/verification-unavailable';
