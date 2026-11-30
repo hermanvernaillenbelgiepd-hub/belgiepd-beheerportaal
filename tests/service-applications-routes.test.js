@@ -357,3 +357,46 @@ test('Exact candidate search reaches dossiers beyond the first 100 without cross
   assert.equal(r.status,403);
  });
 });
+
+test('Candidate gets no quiz score or key; NEE is automatically rejected with a private audit',async()=>{
+ const db=mockDb();
+ await withServer(options({db}),async api=>{
+  let r=await api('questions?department=depannage');
+  assert.equal(r.status,200);assert.equal(r.data.questions.length,8);
+  assert.equal(JSON.stringify(r.data).includes('correctCount'),false);
+  assert.equal(JSON.stringify(r.data).includes('"correct"'),false);
+  const quizAnswers=Object.fromEntries(r.data.questions.map(q=>[q.id,'A']));
+  r=await api('telemetry','POST',{discordId:id,totalPlaySeconds:40000,
+   firstServerJoinAt:'2026-11-01T00:00:00.000Z'},secret);
+  assert.equal(r.status,202);
+  const application={department:'depannage',
+   motivation:'Ik wil helpen en ben benieuwd naar de procedures van de depannagedienst.',
+   applicantName:'Test Kandidaat',experienceLevel:'none',experienceDetails:'',
+   expectations:'',strengths:'',quizAnswers,trainingWilling:false};
+  r=await api('submit','POST',{...application,trainingWilling:null});
+  assert.equal(r.status,400);
+  r=await api('submit','POST',application);
+  assert.equal(r.status,201);assert.equal(r.data.status,'rejected');
+  assert.equal(r.data.automaticRejection,true);
+  assert.equal(r.data.quizSummary,undefined);
+  assert.equal(r.data.quiz,undefined);
+  const stored=db.docs.get('bpd_service_applications/depannage_'+id);
+  assert.equal(stored.status,'rejected');
+  assert.equal(stored.trainingWilling,false);
+  assert.equal(stored.decidedBy,'system:training_requirement');
+  assert.equal(stored.quiz.total,8);
+  assert.equal(stored.quiz.correctCount>=0,true);
+  assert.equal([...db.docs.values()].some(d=>d.action==='auto_rejected_training'),true);
+  r=await api('me');
+  assert.equal(r.status,200);assert.equal(r.data.cases[0].status,'rejected');
+  assert.equal(r.data.cases[0].quiz,undefined);
+  assert.equal(r.data.cases[0].quizSummary,undefined);
+  assert.equal(JSON.stringify(r.data).includes('quizAnswers'),false);
+  r=await api('review?dept=depannage');
+  assert.equal(r.status,200);assert.equal(r.data.cases[0].applicantName,'Test Kandidaat');
+  assert.equal(r.data.cases[0].quizSummary.total,8);
+  assert.equal(r.data.cases[0].trainingWilling,false);
+  assert.equal(db.docs.has('bpd_personnel/'+id),false);
+  assert.equal(db.docs.has('bpd_portal_users/'+id),false);
+ });
+});
