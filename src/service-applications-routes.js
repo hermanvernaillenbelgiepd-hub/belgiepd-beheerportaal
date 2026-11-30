@@ -38,7 +38,10 @@ function safeReviewerApplication(data){
   expectations:data.expectations||'',strengths:data.strengths||'',
   trainingWilling:data.trainingWilling??null,
   quizSummary:data.quiz?.total?{total:data.quiz.total,
-   correctCount:data.quiz.correctCount,version:data.quiz.version}:null};
+   correctCount:data.quiz.correctCount,version:data.quiz.version}:null,
+  quizChoices:data.quiz?.answers?publicApplicationQuestions(data.department).questions.map(q=>({
+   question:q.prompt,answer:q.options.find(x=>x.value===data.quiz.answers[q.id])?.label||'—'
+  })):null};
 }
 function evidenceStateFromDoc(data,id,env,now){
  return evaluateSignedServiceEvidence(data,id,env.BPD_FIVEM_EVIDENCE_SECRET,now);
