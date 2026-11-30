@@ -9,7 +9,8 @@ import { getFirestore } from 'firebase-admin/firestore';
 import {firebaseDiagnostic} from './firebase-diagnostics.js';
 import { discordConfig } from './discord-utils.js';
 import {discordBotToken} from './discord-bot-refresh.js';
-import {verifyGuildAuthorizationRoles} from './discord-guild-authorization.js';
+import {verifyGuildAuthorizationRoles,invalidateGuildAuthorizationRoles} from './discord-guild-authorization.js';
+import {verifySignedDiscordRoleEvent} from './discord-role-event-hook.js';
 import {createGuildSessionRoleResolver} from './discord-session-roles.js';
 import {probeBelgiumPdDiscordUsers} from './bpd-discord-users-probe.js';
 import { discordPortalAccess } from './discord-portal-access.js';
@@ -339,6 +340,26 @@ const currentDiscordMember=createGuildSessionRoleResolver({
    },{merge:true});
    authDocCache.delete('bpd_discord_auth:'+id);
  }
+});
+// Optional bot event bridge. Disabled until a distinct secret has been set in
+// Render AND the actual Discord gateway bot is configured to forward events.
+// This endpoint only revokes cached proofs, NEVER accepts or assigns role IDs.
+app.post('/api/discord/role-event',express.raw({type:'application/json',limit:'2kb'}),(req,res)=>{
+ res.set('Cache-Control','no-store');
+ const secret=String(process.env.BPD_DISCORD_ROLE_EVENT_SECRET||'');
+ if(secret.length<32)return res.sendStatus(404);
+ const guildId=String(process.env.DISCORD_GUILD_ID||'');
+ const notice=verifySignedDiscordRoleEvent({
+  rawBody:req.body,
+  signature:req.get('X-BPD-Role-Event-Signature'),
+  timestamp:req.get('X-BPD-Role-Event-Timestamp'),
+  secret,guildId
+ });
+ if(!notice)return res.sendStatus(401);
+ invalidateGuildAuthorizationRoles(notice.discordId,guildId);
+ currentDiscordMember.invalidate(notice.discordId);
+ authDocCache.delete('bpd_discord_auth:'+notice.discordId);
+ return res.sendStatus(204);
 });
 async function cachedAuthDoc(collection,id){
   const key=collection+':'+id,now=Date.now(),old=authDocCache.get(key);
