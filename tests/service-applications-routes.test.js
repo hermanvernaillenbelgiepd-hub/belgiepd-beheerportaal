@@ -317,3 +317,34 @@ test('Forged department query cannot bypass dossier-specific review scope',async
   assert.equal(r.status,403);
  });
 });
+
+test('Exact candidate search reaches dossiers beyond the first 100 without cross-service disclosure',async()=>{
+ const db=mockDb();
+ const record=(discordId,department='depannage')=>({
+  department,track:department,discordId,motivation:'Ik wil helpen binnen de dienst.',
+  status:'submitted',revision:1,createdAt:now.toISOString(),updatedAt:now.toISOString()
+ });
+ for(let i=0;i<110;i++){
+  const candidate=String(300000000000000000n+BigInt(i));
+  db.docs.set('bpd_service_applications/depannage_'+candidate,record(candidate));
+ }
+ db.docs.set('bpd_service_applications/depannage_'+id,record(id));
+ db.docs.set('bpd_service_applications/ambulance_'+id,record(id,'ambulance'));
+ await withServer(options({db}),async api=>{
+  let r=await api('review?dept=depannage');
+  assert.equal(r.status,200);assert.equal(r.data.limited,true);
+  assert.equal(r.data.cases.some(x=>x.discordId===id),false);
+  r=await api('review?dept=depannage&discordId='+id);
+  assert.equal(r.status,200);assert.equal(r.data.exactSearch,true);
+  assert.equal(r.data.limited,false);
+  assert.equal(r.data.cases.length,1);
+  assert.equal(r.data.cases[0].discordId,id);
+  assert.equal(r.data.cases[0].department,'depannage');
+  r=await api('review?dept=depannage&discordId='+other);
+  assert.equal(r.status,200);assert.deepEqual(r.data.cases,[]);
+  r=await api('review?dept=depannage&discordId=invalid');
+  assert.equal(r.status,400);
+  r=await api('review?dept=ambulance&discordId='+id);
+  assert.equal(r.status,403);
+ });
+});
