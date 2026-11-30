@@ -400,7 +400,7 @@ async function requireUser(req,res,next){
       // modules, but may save ONLY validated visual-design settings.
       // Evaluate BEFORE any automatic role provisioning; do not create a staff
       // account or modify operational permissions for this identity.
-      const developerGrant=(await store.collection(DEVELOPER_VIEWER_COLLECTION).doc(id).get()).data();
+      const developerGrant=(await cachedAuthDoc(DEVELOPER_VIEWER_COLLECTION,id)).data();
       if(developerViewerEligible(verified,member,managed.data(),
        process.env,Date.now(),developerGrant)){
        req.bpd=readOnlyDeveloperActor(verified.uid,id);
@@ -462,7 +462,7 @@ async function requireUser(req,res,next){
       if(isDesignOnlyApiPath(req.path)&&
        !approvedManagedEntry(managed.data(),id)&&
        managed.get('status')!=='blocked'){
-       const design=await store.collection(DESIGN_GRANTS_COLLECTION).doc(id).get();
+       const design=await cachedAuthDoc(DESIGN_GRANTS_COLLECTION,id);
        const developer=developerDesignActor(verified.uid,id,design.data());
        if(developer){req.bpd=developer;return next()}
       }
