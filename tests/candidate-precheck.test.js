@@ -11,6 +11,7 @@ const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
 const id='298799630458552323',guild='298799630458552324';
 const now=new Date('2026-11-24T11:00:00Z');
 const decoded={uid:'discord:'+id,bpdDiscord:true,bpdGuildId:guild,
+ auth_time:Math.floor(now.getTime()/1000)-3600,
  firebase:{sign_in_provider:'custom'}};
 const member={guildId:guild,verifiedAt:now.getTime()-60000,roleIds:[]};
 const proof={status:'verified_api',playTimeMinutes:601,
