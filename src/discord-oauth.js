@@ -6,6 +6,7 @@ import { discordConfig, isDiscordId, validReturnTo } from './discord-utils.js';
 import {discordBotToken,botRefreshAllowed,botRefreshTooSoon,verifiedBotMember} from './discord-bot-refresh.js';
 import {firebaseDiagnostic} from './firebase-diagnostics.js';
 import {recognizeRoles} from './role-catalog.js';
+import {PORTAL_LOGIN_AUDIT_COLLECTION,portalDiscordLoginAudit} from './portal-login-audit-policy.js';
 
 const B = bytes => Buffer.from(bytes).toString('base64url');
 const b64 = n => B(randomBytes(n));
@@ -115,7 +116,18 @@ export function installDiscordOAuth(app){
       // Only limited member metadata are stored. OAuth access and refresh tokens
       // are NEVER persisted, logged or included in the browser response.
       appAuth();
-      await getFirestore().collection('bpd_discord_auth').doc(user.id).set({guildId:cfg.guildId,roleIds:roles,joinedAt:String(member.joined_at),username:String(user.global_name||user.username||'').slice(0,80),verifiedAt:now,updatedAt:FieldValue.serverTimestamp()},{merge:true});
+      // Same Firestore round-trip: refresh member proof AND append one safe
+      // audit event. Never persist an OAuth access/refresh token, IP or secret.
+      const db=getFirestore(),loginAt=new Date(now),batch=db.batch();
+      batch.set(db.collection('bpd_discord_auth').doc(user.id),{
+        guildId:cfg.guildId,roleIds:roles,joinedAt:String(member.joined_at),
+        username:String(user.global_name||user.username||'').slice(0,80),
+        verifiedAt:now,lastPortalDiscordLoginAt:FieldValue.serverTimestamp(),
+        updatedAt:FieldValue.serverTimestamp()
+      },{merge:true});
+      batch.create(db.collection(PORTAL_LOGIN_AUDIT_COLLECTION).doc(),
+        portalDiscordLoginAudit(user.id,cfg.guildId,loginAt));
+      await batch.commit();
       const token=await getAuth().createCustomToken('discord:'+user.id,{bpdDiscord:true,bpdGuildId:cfg.guildId});
       const handle=b64(32);handoffs.set(handle,{token,expires:now+60000});
       for(const [key,x] of handoffs)if(x.expires<now)handoffs.delete(key);
