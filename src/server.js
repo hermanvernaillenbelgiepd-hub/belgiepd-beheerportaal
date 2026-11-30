@@ -10,6 +10,7 @@ import {firebaseDiagnostic} from './firebase-diagnostics.js';
 import { discordConfig } from './discord-utils.js';
 import {discordBotToken} from './discord-bot-refresh.js';
 import {verifyGuildAuthorizationRoles} from './discord-guild-authorization.js';
+import {createGuildSessionRoleResolver} from './discord-session-roles.js';
 import {probeBelgiumPdDiscordUsers} from './bpd-discord-users-probe.js';
 import { discordPortalAccess } from './discord-portal-access.js';
 import {portalSessionAllowed} from './portal-session-policy.js';
@@ -323,6 +324,16 @@ function accessList(){
 // Security tradeoff: revocations may take up to 15 seconds to take effect.
 // Do not cache sensitive role or approval changes longer than this.
 const authDocCache=new Map();
+const currentDiscordMember=createGuildSessionRoleResolver({
+ verify:id=>verifyGuildAuthorizationRoles(id),
+ onRoleChange:async(id,roles,memberExists)=>{
+   await getFirestore().collection('bpd_discord_auth').doc(id).set({
+     roleIds:roles,verifiedAt:memberExists?Date.now():0,
+     botRefreshedAt:Date.now()
+   },{merge:true});
+   authDocCache.delete('bpd_discord_auth:'+id);
+ }
+});
 async function cachedAuthDoc(collection,id){
   const key=collection+':'+id,now=Date.now(),old=authDocCache.get(key);
   if(old?.snapshot&&old.expires>now)return old.snapshot;
@@ -370,7 +381,10 @@ async function requireUser(req,res,next){
       && verified.firebase?.sign_in_provider==='custom' && verified.bpdDiscord===true){
       const id=String(verified.uid||'').replace(/^discord:/,'');
       if(!/^\d{15,22}$/.test(id))return res.status(403).json({error:'Discord-identiteit ongeldig'});
-      const member=(await cachedAuthDoc('bpd_discord_auth',id)).data();
+      const storedMember=(await cachedAuthDoc('bpd_discord_auth',id)).data();
+      // Share a single independent guild proof for concurrent page requests.
+      // Permissions are recalculated from the live roles, not cached 24h.
+      const member=await currentDiscordMember(id,storedMember,process.env.DISCORD_GUILD_ID);
       discordMember=member;
       if(!verifiedDiscordIdentity(verified,member,process.env.DISCORD_GUILD_ID))
         return res.status(403).json({error:'Discord-verificatie verlopen. Meld je opnieuw aan met Discord.'});
