@@ -11,6 +11,7 @@ import { discordConfig } from './discord-utils.js';
 import {discordBotToken} from './discord-bot-refresh.js';
 import {verifyGuildAuthorizationRoles,invalidateGuildAuthorizationRoles} from './discord-guild-authorization.js';
 import {verifySignedDiscordRoleEvent} from './discord-role-event-hook.js';
+import {recordSignedDiscordRoleEvent,persistVerifiedDiscordRoles} from './discord-role-audit.js';
 import {createGuildSessionRoleResolver} from './discord-session-roles.js';
 import {probeBelgiumPdDiscordUsers} from './bpd-discord-users-probe.js';
 import { discordPortalAccess } from './discord-portal-access.js';
@@ -334,17 +335,19 @@ const authDocCache=new Map();
 const currentDiscordMember=createGuildSessionRoleResolver({
  verify:id=>verifyGuildAuthorizationRoles(id),
  onRoleChange:async(id,roles,memberExists)=>{
-   await getFirestore().collection('bpd_discord_auth').doc(id).set({
-     roleIds:roles,verifiedAt:memberExists?Date.now():0,
-     botRefreshedAt:Date.now()
-   },{merge:true});
+   // This writes only verified Discord membership and its private audit.
+   // Explicit portal role grants and manual overrides remain unchanged.
+   await persistVerifiedDiscordRoles(getFirestore(),{
+     discordId:id,guildId:process.env.DISCORD_GUILD_ID,
+     roles,memberExists
+   });
    authDocCache.delete('bpd_discord_auth:'+id);
  }
 });
 // Optional bot event bridge. Disabled until a distinct secret has been set in
 // Render AND the actual Discord gateway bot is configured to forward events.
 // This endpoint only revokes cached proofs, NEVER accepts or assigns role IDs.
-app.post('/api/discord/role-event',express.raw({type:'application/json',limit:'2kb'}),(req,res)=>{
+app.post('/api/discord/role-event',express.raw({type:'application/json',limit:'2kb'}),async(req,res)=>{
  res.set('Cache-Control','no-store');
  const secret=String(process.env.BPD_DISCORD_ROLE_EVENT_SECRET||'');
  if(secret.length<32)return res.sendStatus(404);
@@ -355,11 +358,24 @@ app.post('/api/discord/role-event',express.raw({type:'application/json',limit:'2
   timestamp:req.get('X-BPD-Role-Event-Timestamp'),
   secret,guildId
  });
- if(!notice)return res.sendStatus(401);
+ if(!notice){
+   console.warn('DISCORD_ROLE_EVENT_REJECTED invalid_signature_or_event');
+   return res.sendStatus(401);
+ }
+ // Revoke cached proofs immediately on a signed event, even if logging fails.
+ // A failed private audit returns 503 so the bot can retry the notification.
  invalidateGuildAuthorizationRoles(notice.discordId,guildId);
  currentDiscordMember.invalidate(notice.discordId);
  authDocCache.delete('bpd_discord_auth:'+notice.discordId);
- return res.sendStatus(204);
+ try{
+   await recordSignedDiscordRoleEvent(getFirestore(),{
+     discordId:notice.discordId,guildId,event:notice.event
+   });
+   return res.sendStatus(204);
+ }catch{
+   console.warn('DISCORD_ROLE_EVENT_AUDIT_FAILED');
+   return res.sendStatus(503);
+ }
 });
 async function cachedAuthDoc(collection,id){
   const key=collection+':'+id,now=Date.now(),old=authDocCache.get(key);
