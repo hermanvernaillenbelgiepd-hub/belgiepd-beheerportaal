@@ -42,7 +42,7 @@ export function validatePrimaryPersonnelRows(rows){
  normal.sort((a,b)=>a.key.localeCompare(b.key));
  return {records:normal,checksum:fingerprint(normal.map(x=>x.person))};
 }
-export async function readPrimaryPersonnelSource(db){
+export async function readPrimaryPersonnelSource(db,{verifyLegacy}={}){
  const collection=db.collection(PERSONNEL_PRIMARY_COLLECTION);
  const manifest=await collection.doc(MANIFEST).get();
  if(!manifest.exists)return null;
@@ -61,10 +61,32 @@ export async function readPrimaryPersonnelSource(db){
  // v1 baselines readable if their original hash still validates; new v2
  // manifests use canonical SHA-256 independent of Firestore field ordering.
  const normalized=prepared.records.map(x=>x.person);
- const checksum=header.version===1?digest(normalized):prepared.checksum;
- if(checksum!==header.checksum||
-    prepared.records.some((r,i)=>r.key!==records[i].id))
+ if(prepared.records.some((r,i)=>r.key!==records[i].id))
   throw Error('Firestore-personeelsbasis is niet consistent');
+ if(header.version===2){
+  if(prepared.checksum!==header.checksum)
+   throw Error('Firestore-personeelsbasis is niet consistent');
+ }else if(digest(normalized)!==header.checksum){
+  // v1 was written atomically, but Firestore may reorder map fields.
+  // Read the retired Sheets ONE FINAL TIME only to verify identical records
+  // and the historical SHA-256; it must never overwrite the existing roster.
+  if(typeof verifyLegacy!=='function')
+   throw Error('Firestore-personeelsbasis v1 vereist veilige broncontrole');
+  const historic=validatePrimaryPersonnelRows(await verifyLegacy());
+  const original=historic.records.map(x=>x.person);
+  if(digest(original)!==header.checksum||historic.checksum!==prepared.checksum||
+     historic.records.some((r,i)=>r.key!==prepared.records[i]?.key))
+   throw Error('Firestore-personeelsbasis is niet consistent');
+  // Upgrading one manifest is the only migration repair write; all personnel
+  // documents, current overrides and historical dossiers remain immutable.
+  await db.runTransaction(async tx=>{
+   const ref=collection.doc(MANIFEST),current=await tx.get(ref);
+   if(current.get('version')!==1||current.get('checksum')!==header.checksum)
+    throw Error('Personeelsmigratie is ondertussen gewijzigd; herlaad de pagina');
+   tx.update(ref,{version:2,checksum:prepared.checksum,
+    migrationVerification:'legacy-checksum-and-firestore-records-match'});
+  });
+ }
  return {rows:prepared.records.map(x=>x.person),count:records.length,
    primary:true,fetchedAt:header.createdAt};
 }
@@ -73,7 +95,9 @@ export async function createPrimaryPersonnelSource(db,legacyRows,now=new Date())
  const collection=db.collection(PERSONNEL_PRIMARY_COLLECTION);
  const manifest=collection.doc(MANIFEST);
  const old=await manifest.get();
- if(old.exists)return readPrimaryPersonnelSource(db);
+ if(old.exists)return readPrimaryPersonnelSource(db,{
+  verifyLegacy:async()=>legacyRows
+ });
  const batch=db.batch();
  for(const entry of prepared.records)
   batch.create(collection.doc(entry.key),entry.person);

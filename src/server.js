@@ -691,7 +691,9 @@ async function queryPreferredPersonnelSource(){
   // Fictitious fixtures never migrate into production Firestore.
   if(process.env.BPD_TEST_FIXTURES==='true')
     return {rows:await queryLive(),primary:false};
-  const db=getFirestore(),existing=await readPrimaryPersonnelSource(db);
+  const db=getFirestore(),existing=await readPrimaryPersonnelSource(db,{
+    verifyLegacy:queryLive
+  });
   if(existing)return existing;
   // Only for the first, validated adoption. The retired Sheet is read-only
   // and is NEVER queried again after the complete Firestore manifest exists.
