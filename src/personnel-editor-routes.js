@@ -159,6 +159,7 @@ export function installPersonnelEditorRoutes(app,{requireUser,requireDossierUser
         rankOptions:allowedPoliceGradeChoices(req.bpd),
         createRanks:Object.fromEntries(allowed.filter(dept=>canCreatePersonnel(req.bpd,dept)).map(dept=>[dept,dept==='politie'?allowedPoliceEntryRanks(req.bpd):TEST_RANKS[dept]])),
         overridesActive:process.env.BPD_PERSONNEL_OVERRIDES_ACTIVE==='true',
+        personnelSource:snapshot.source||'legacy-backup',
         sourceStale:snapshot.stale,limited:edits.size===400,statuses:EDITABLE_STATUSES});
     }catch(e){return safeResponse(res,e)}
   });
