@@ -34,7 +34,7 @@ test('training willingness is an explicit boolean and refusal reason is determin
   experienceDetails:'',expectations:'',strengths:'',quizAnswers,trainingWilling:false};
  let cleaned=cleanInteractiveApplication(body,'depannage');
  assert.equal(cleaned.trainingWilling,false);
- assert.equal(cleaned.quiz.total,8);
+ assert.equal(cleaned.quiz,null);
  assert.match(TRAINING_REFUSAL_REASON,/automatisch geweigerd/i);
  cleaned=cleanInteractiveApplication({...body,trainingWilling:true},'depannage');
  assert.equal(cleaned.trainingWilling,true);
