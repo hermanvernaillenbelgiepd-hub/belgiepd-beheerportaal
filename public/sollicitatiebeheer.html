@@ -208,7 +208,8 @@ function render(){
   const card=document.createElement('article');card.className='case';
   const head=document.createElement('div');head.className='case-head';
   const person=document.createElement('strong');
-  person.textContent=trackTitle(item.track||item.department)+' · Kandidaat '+item.discordId;
+  person.textContent=trackTitle(item.track||item.department)+' · '+
+   (item.applicantName||'Kandidaat')+' · DC-ID '+item.discordId;
   const state=document.createElement('span');state.className='case-status';
   state.textContent=states[item.status]||item.status;
   head.append(person,state);card.append(head);
@@ -218,7 +219,40 @@ function render(){
   const details=document.createElement('details');
   const summary=document.createElement('summary');summary.textContent='Motivering bekijken';
   const note=document.createElement('p');note.className='note';note.textContent=item.motivation||'—';
-  details.append(summary,note);card.append(details);
+  details.append(summary,note);
+  if(item.experienceLevel){
+   const experience=document.createElement('p');experience.className='note';
+   experience.textContent='Ervaring: '+({none:'Geen eerdere ervaring',
+    limited:'Beperkte ervaring',experienced:'Uitgebreide ervaring'}[item.experienceLevel]||'—')+
+    (item.experienceDetails?' · '+item.experienceDetails:'');
+   details.append(experience);
+  }
+  for(const [label,value] of [['Verwachtingen',item.expectations],
+   ['Sterke punten',item.strengths]]){
+   if(!value)continue;
+   const p=document.createElement('p');p.className='note';
+   p.textContent=label+': '+value;details.append(p);
+  }
+  if(item.trainingWilling!==undefined&&item.trainingWilling!==null){
+   const training=document.createElement('p');training.className='note';
+   training.textContent='Bereid verplichte opleiding te volgen: '+
+    (item.trainingWilling?'JA':'NEE');
+   details.append(training);
+  }
+  card.append(details);
+  if(item.quizSummary){
+   const quiz=document.createElement('details');
+   const quizTitle=document.createElement('summary');
+   quizTitle.textContent='Quiz: '+item.quizSummary.correctCount+' / '+
+    item.quizSummary.total+' (uitsluitend voor bevoegde beoordelaars)';
+   quiz.append(quizTitle);
+   for(const [i,choice] of (item.quizChoices||[]).entries()){
+    const response=document.createElement('p');response.className='note';
+    response.textContent=(i+1)+'. '+choice.question+' — Antwoord: '+choice.answer;
+    quiz.append(response);
+   }
+   card.append(quiz);
+  }
   if(item.decisionReason){
    const previous=document.createElement('small');
    previous.textContent='Laatste beslissing: '+item.decisionReason;card.append(previous);
