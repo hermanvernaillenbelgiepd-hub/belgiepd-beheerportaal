@@ -41,10 +41,10 @@ export function installCandidatePrecheckRoutes(app,{
   let verified;
   try{verified=await verifyToken(bearer)}
   catch{return res.status(401).json({error:'Discord-aanmelding ongeldig of verlopen'})}
-  if(!discordSessionFresh(verified,now().getTime()))
-   return res.status(401).json({error:'Je Discord-sessie van 24 uur is verlopen'});
   const candidate=verified?.uid?.startsWith('discord:')?verified.uid.slice(8):'';
   if(!isDiscordId(candidate))return res.status(403).json({error:'Eigen Discord-login vereist'});
+  if(!discordSessionFresh(verified,now().getTime()))
+   return res.status(401).json({error:'Je Discord-sessie van 24 uur is verlopen'});
   let member,account;
   try{[member,account]=await Promise.all([getMember(candidate),getAccount(candidate)])}
   catch{return res.status(503).json({error:'Discord-gegevens tijdelijk niet controleerbaar'})}
