@@ -116,7 +116,8 @@ test('applicant and reviewer pages are separate, closed by default and both pars
  assert.match(page,/applicationSubmit/);assert.match(page,/sollicitatiebeheer\.html/);
  assert.match(review,/countSubmitted/);assert.match(review,/moreCases/);
  assert.match(review,/expectedRevision:item\.revision/);
- assert.match(server,/installServiceApplicationRoutes\(app,\{requireReviewer:requireDossierUser,getSnapshot\}\)/);
+ assert.match(server,/installServiceApplicationRoutes\(app,\{/);
+ assert.match(server,/requireReviewer:requireDossierUser,requireManager:requireUser,getSnapshot/);
  assert.match(server,/app\.use\('\/api\/service-applications',express\.json/);
  assert.match(server,/app\.get\(\['\/burgerdossier\.html','\/solliciteren\.html'\]/);
  assert.doesNotMatch(routes,/assignRole|createPersonnel|DiscordBot|sendMessage|app\.post\('\/api\/personnel/);
