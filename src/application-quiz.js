@@ -110,9 +110,13 @@ const validText=(value,min,max,label)=>{
 export function cleanInteractiveApplication(body,department){
  if(body?.trainingWilling!==true&&body?.trainingWilling!==false)
   throw err('Kies JA of NEE bij de verplichte opleidingsbereidheid');
- const level=body?.experienceLevel;
- if(!['none','limited','experienced'].includes(level))throw err('Kies je ervaringsniveau');
- const quiz=evaluateApplicationAnswers(department,body.quizAnswers);
+ const level=body?.trainingWilling===false&&!body.experienceLevel?'not_provided':body?.experienceLevel;
+ if(!['none','limited','experienced','not_provided'].includes(level)||
+  (body.trainingWilling===true&&level==='not_provided'))throw err('Kies je ervaringsniveau');
+ // A candidate who explicitly refuses mandatory training should not need
+ // to complete an irrelevant knowledge test before the refusal is logged.
+ const quiz=body.trainingWilling===false?null:
+  evaluateApplicationAnswers(department,body.quizAnswers);
  return {
   applicantName:validText(body?.applicantName,2,90,'Naam'),
   trainingWilling:body.trainingWilling,
