@@ -267,7 +267,9 @@ export function installServiceApplicationRoutes(app,{
     return res.json({department:track.department,track:track.id,
      case:safeApplication(snap.data()),
      history:events.docs.map(x=>{const v=x.data();
-      return {action:v.action,by:v.by,at:v.at,reason:v.reason}})});
+      return {action:v.action,by:v.by,at:v.at,reason:v.reason,
+       from:v.from||null,to:v.to||null,
+       previousDecidedBy:v.previousDecidedBy||null}})});
    }catch{return denied(res,503,'Sollicitatiehistoriek niet beschikbaar')}
   });
  app.post('/api/service-applications/:track/:discordId/decision',
