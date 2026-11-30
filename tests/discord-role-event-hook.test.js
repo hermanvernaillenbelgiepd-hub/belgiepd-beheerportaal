@@ -80,5 +80,6 @@ test('Endpoint accepts events only to invalidate both caches, never to grant rol
  assert.match(block,/verifySignedDiscordRoleEvent/);
  assert.match(block,/invalidateGuildAuthorizationRoles/);
  assert.match(block,/currentDiscordMember.invalidate/);
- assert.doesNotMatch(block,/roleIds:|getFirestore|\.collection\(|\.batch\(/);
+ assert.match(block,/recordSignedDiscordRoleEvent/);
+ assert.doesNotMatch(block,/roleIds:|bpd_portal_users|bpd_permission_overrides|\.set\(|\.update\(/);
 });
