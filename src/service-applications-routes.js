@@ -5,7 +5,8 @@ import {getAuth} from 'firebase-admin/auth';
 import {getFirestore} from 'firebase-admin/firestore';
 import {timingSafeEqual} from 'node:crypto';
 import {APPLICATION_TRACKS,APPLICATION_DEPARTMENTS,APPLICATION_OPENINGS_COLLECTION,
- applicationTrack,trackForApplication,policeTrackEligibility,canManageTrack,cleanOpeningChange}
+ applicationTrack,trackForApplication,policeTrackEligibility,canManageTrack,
+ isCentralApplicationAuthority,cleanOpeningChange}
  from './application-tracks-policy.js';
 import {verifiedDiscordIdentity,USER_COLLECTION} from './user-access.js';
 import {
@@ -76,8 +77,12 @@ export function installServiceApplicationRoutes(app,{
   if(!statusOpen(env))return req.method==='GET'?
    res.json({...restricted(env),cases:[],reviewer:false}):
    denied(res,503,'Sollicitaties zijn nog gesloten');
-  const trackId=String(req.params?.track||req.params?.dept||'');
-  const dept=String(req.query?.dept||applicationTrack(trackId)?.department||trackId);
+  const routeTrack=req.params?.track?applicationTrack(req.params.track):null;
+  if(req.params?.track&&!routeTrack)
+   return denied(res,400,'Ongeldige sollicitatiecategorie');
+  // Never let a ?dept query override the real department of a dossier path.
+  // Otherwise a service manager could request another service's candidate.
+  const dept=routeTrack?.department||String(req.query?.dept||req.params?.dept||'');
   if(!APPLICATION_DEPARTMENTS.includes(dept))
    return denied(res,400,'Ongeldige hulpdienst');
   let roster;
@@ -88,7 +93,9 @@ export function installServiceApplicationRoutes(app,{
   }catch{return denied(res,503,'Personeelsbron niet beschikbaar')}
   if(!canViewServiceApplications(req.bpd,dept,roster))
    return denied(res,403,'Geen inzage in sollicitaties van deze hulpdienst');
-  req.serviceReviewer={dept,roster,canDecide:canReviewServiceApplications(req.bpd,dept,roster)};
+  req.serviceReviewer={dept,roster,
+   canDecide:canReviewServiceApplications(req.bpd,dept,roster),
+   canOverride:isCentralApplicationAuthority(req.bpd)};
   next();
  }
  // Opening switches are independently audited operational decisions. They
@@ -241,7 +248,7 @@ export function installServiceApplicationRoutes(app,{
     .filter(Boolean).sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||'')));
    return res.json({...restricted(env),department:req.serviceReviewer.dept,
     reviewer:true,canDecide:req.serviceReviewer.canDecide,
-    cases:rows,limited:query.size>100});
+    canOverride:req.serviceReviewer.canOverride,cases:rows,limited:query.size>100});
   }catch{return denied(res,503,'Beoordelingswachtrij niet beschikbaar')}
  });
  app.get('/api/service-applications/:track/:discordId/history',
@@ -260,7 +267,9 @@ export function installServiceApplicationRoutes(app,{
     return res.json({department:track.department,track:track.id,
      case:safeApplication(snap.data()),
      history:events.docs.map(x=>{const v=x.data();
-      return {action:v.action,by:v.by,at:v.at,reason:v.reason}})});
+      return {action:v.action,by:v.by,at:v.at,reason:v.reason,
+       from:v.from||null,to:v.to||null,
+       previousDecidedBy:v.previousDecidedBy||null}})});
    }catch{return denied(res,503,'Sollicitatiehistoriek niet beschikbaar')}
   });
  app.post('/api/service-applications/:track/:discordId/decision',
@@ -296,6 +305,60 @@ export function installServiceApplicationRoutes(app,{
     });
     return res.json({...result,personnelCreated:false,discordRolesChanged:false});
    }catch(e){return denied(res,e.status||503,e.status?e.message:'Beoordeling kon niet worden opgeslagen')}
+  });
+ // Central overrides are audited, distinct from normal service decisions.
+ // Applicant withdrawals remain final; no rank, role or staff record is created.
+ app.post('/api/service-applications/:track/:discordId/override',
+  requireManager,reviewScope,async(req,res)=>{
+   res.set('Cache-Control','private, no-store');
+   if(!req.serviceReviewer.canOverride)
+    return denied(res,403,'Alleen geverifieerd Officierenkader of Korpsleiding mag overrulen');
+   const track=applicationTrack(req.params.track),discordId=req.params.discordId;
+   if(!track||!ID.test(discordId))
+    return denied(res,400,'Ongeldige sollicitatie of kandidaat');
+   if(req.bpd.discordId===discordId)
+    return denied(res,403,'Je kunt je eigen sollicitatie niet overrulen');
+   const body=req.body;
+   if(!body||typeof body!=='object'||Array.isArray(body)||
+      Object.keys(body).sort().join(',')!=='expectedRevision,reason,targetStatus'||
+      !['reviewing','accepted','rejected'].includes(body.targetStatus)||
+      !Number.isSafeInteger(body.expectedRevision)||body.expectedRevision<1||
+      typeof body.reason!=='string'||body.reason.trim().length<20||
+      body.reason.trim().length>1000||
+      /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(body.reason))
+    return denied(res,400,'Motivering van 20–1000 tekens, revisie en nieuwe status vereist');
+   try{
+    const db=dbFactory(),ref=db.collection(SERVICE_APPLICATION_COLLECTION)
+     .doc(applicationKey(track.id,discordId)),at=now().toISOString();
+    const result=await db.runTransaction(async tx=>{
+     const snapshot=await tx.get(ref),before=snapshot.data();
+     if(!snapshot.exists||before?.department!==track.department||
+        before.discordId!==discordId||(before.track||before.department)!==track.id)
+      throw issue('Sollicitatie niet gevonden',404);
+     if(before.revision!==body.expectedRevision)
+      throw issue('Sollicitatie intussen gewijzigd; vernieuw eerst het dossier',409);
+     if(!['reviewing','accepted','rejected'].includes(before.status)||
+        before.status===body.targetStatus)
+      throw issue('Alleen een bestaande beslissing kan naar een andere status worden overruled',409);
+     const updated={status:body.targetStatus,revision:before.revision+1,
+      updatedAt:at,decisionReason:body.reason.trim(),decidedBy:req.bpd.discordId,
+      overriddenAt:at,overriddenBy:req.bpd.discordId};
+     tx.update(ref,updated);
+     tx.create(ref.collection('audit').doc(),{
+      action:'override',by:req.bpd.discordId,at,reason:body.reason.trim(),
+      from:before.status,to:body.targetStatus,
+      previousDecidedBy:before.decidedBy||null,
+      previousReason:before.decisionReason||null,
+      previousRevision:before.revision,
+      personnelRightsChanged:false,personnelCreated:false,
+      discordRolesChanged:false});
+     return {department:track.department,track:track.id,status:body.targetStatus,
+      revision:updated.revision,overridden:true,
+      personnelCreated:false,discordRolesChanged:false};
+    });
+    return res.json(result);
+   }catch(e){return denied(res,e.status||503,
+     e.status?e.message:'Overrulen kon niet worden opgeslagen')}
   });
  app.post('/api/service-applications/telemetry',async(req,res)=>{
   if(!serviceEvidenceIngestReady(env))return denied(res,503,'FiveM-bewijsontvangst is niet geactiveerd');

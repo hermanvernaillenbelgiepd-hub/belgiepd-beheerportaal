@@ -243,3 +243,76 @@ test('Unknown and unapproved tracks remain closed by default',async()=>{
   assert.equal([...db.docs.keys()].some(x=>x.startsWith('bpd_service_applications/')),false);
  });
 });
+
+test('Police command backup sees all service queues and can auditably override decisions',async()=>{
+ const db=mockDb();let reviewer=leader;
+ const officerActor={uid:'discord:'+officer,discordId:officer,
+   role:'officierenkader',departments:['politie'],
+   departmentRoles:{politie:'officierenkader'},
+   discordPoliceRank:'officierenkader'};
+ await withServer(options({db,getActor:()=>reviewer}),async api=>{
+  await api('telemetry','POST',{discordId:id,totalPlaySeconds:38000,
+    firstServerJoinAt:'2026-11-01T00:00:00.000Z'},secret);
+  let r=await api('submit','POST',{department:'depannage',
+    motivation:'Ik wil de depannagedienst versterken en de interne opleidingen volgen.'});
+  assert.equal(r.status,201);
+  reviewer=leader;
+  r=await api('review?dept=depannage');
+  assert.equal(r.status,200);assert.equal(r.data.canDecide,true);
+  assert.equal(r.data.canOverride,false);
+  r=await api('depannage/'+id+'/decision','POST',{action:'start_review',
+    reason:'Kandidaat eerst controleren',expectedRevision:1});
+  assert.equal(r.status,200);
+  r=await api('depannage/'+id+'/decision','POST',{action:'accept',
+    reason:'Personeelsinstroom goedgekeurd',expectedRevision:2});
+  assert.equal(r.status,200);
+  r=await api('depannage/'+id+'/override','POST',{
+    targetStatus:'rejected',reason:'Onvoldoende gecontroleerde kwalificaties en motivatie',
+    expectedRevision:3});
+  assert.equal(r.status,403,'Service leadership cannot override');
+  reviewer=officerActor;
+  for(const dept of ['politie','brandweer','ambulance','depannage','burger']){
+    r=await api('review?dept='+dept);
+    assert.equal(r.status,200,dept);
+    assert.equal(r.data.canOverride,true,dept);
+    assert.equal(r.data.canDecide,true,dept);
+  }
+  r=await api('depannage/'+id+'/override','POST',{
+    targetStatus:'rejected',reason:'Na controle is de instroom voorlopig niet geschikt.',
+    expectedRevision:3});
+  assert.equal(r.status,200);assert.equal(r.data.status,'rejected');
+  assert.equal(r.data.overridden,true);
+  r=await api('depannage/'+id+'/override','POST',{
+    targetStatus:'accepted',reason:'De documenten zijn inmiddels gevalideerd.',
+    expectedRevision:3});
+  assert.equal(r.status,409,'Stale revision rejected');
+  r=await api('depannage/'+id+'/override','POST',{
+    targetStatus:'accepted',reason:'Na onafhankelijke controle zijn alle documenten geldig.',
+    expectedRevision:4});
+  assert.equal(r.status,200);assert.equal(r.data.status,'accepted');
+  r=await api('depannage/'+id+'/history');
+  assert.equal(r.status,200);assert.ok(r.data.history.some(x=>x.action==='override'));
+  const stored=db.docs.get('bpd_service_applications/depannage_'+id);
+  assert.equal(stored.status,'accepted');assert.equal(stored.revision,5);
+  assert.equal([...db.docs.keys()].filter(k=>k.startsWith('bpd_portal_users/')).length,0);
+  assert.equal([...db.docs.keys()].filter(k=>k.startsWith('bpd_personnel/')).length,0);
+  reviewer={...officerActor,discordPoliceRank:null};
+  r=await api('depannage/'+id+'/override','POST',{
+    targetStatus:'rejected',reason:'Geen actuele politieofficierenverificatie voor deze beslissing',
+    expectedRevision:5});
+  assert.equal(r.status,403,'Stale role does not give central override');
+ });
+});
+test('Forged department query cannot bypass dossier-specific review scope',async()=>{
+ const db=mockDb();let reviewer=leader;
+ await withServer(options({db,getActor:()=>reviewer}),async api=>{
+  reviewer={uid:'discord:'+officer,discordId:officer,role:'basiskader',
+    departments:['burger'],departmentRoles:{burger:'basiskader'},
+    citizenCouncilVerified:true};
+  let r=await api('depannage/'+id+'/history?dept=burger');
+  assert.equal(r.status,403);
+  r=await api('depannage/'+id+'/decision?dept=burger','POST',{
+    action:'accept',reason:'Onbevoegde aanvraag',expectedRevision:1});
+  assert.equal(r.status,403);
+ });
+});

@@ -60,6 +60,19 @@ export function policeTrackEligibility(trackId,discordId,roster){
  }
  return {allowed:true};
 }
+// Central backup authority is strictly an operational Police officer/corps
+// appointment with independently verified guild evidence. Never infer it from
+// the user's global label, a callsign, board membership or technical mode.
+export function isCentralApplicationAuthority(actor){
+ if(!actor||!ID.test(String(actor.discordId||''))||
+   actor.uid!=='discord:'+actor.discordId||
+   actor.portalDeveloperReadOnly===true||actor.portalTechnicalMode===true||
+   !actor.departments?.includes('politie'))return false;
+ const scoped=roleForDepartment(actor,'politie');
+ return scoped==='officierenkader'&&actor.discordPoliceRank==='officierenkader'||
+   scoped==='korpsleiding'&&
+     (actor.discordPoliceRank==='korpsleiding'||actor.manualCorpsApproved===true);
+}
 // This is a SERVICE-scoped decision, NOT a global user-manager grant.
 // Independently verified Police officer/corps rank is mandatory.
 export function canManageTrack(actor,trackId,roster=[]){
@@ -71,13 +84,7 @@ export function canManageTrack(actor,trackId,roster=[]){
     actor.role==='beheerder')return true;
  // Verified Police officers/corps may centrally administer opening periods
  // for all services, but this does NOT grant access to candidate dossiers.
- const policeScoped=roleForDepartment(actor,'politie');
- const central=actor.departments?.includes('politie')&&
-   (policeScoped==='officierenkader'&&
-      actor.discordPoliceRank==='officierenkader'||
-    policeScoped==='korpsleiding'&&
-      (actor.discordPoliceRank==='korpsleiding'||actor.manualCorpsApproved===true));
- if(central)return true;
+ if(isCentralApplicationAuthority(actor))return true;
  if(track.department==='politie')return false;
  if(track.department==='burger')
    return actor.citizenCouncilVerified===true||verifiedCitizenCorpsReader(actor);

@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {APPLICATION_TRACKS,APPLICATION_DEPARTMENTS,applicationTrack,
- trackForApplication,policeTrackEligibility,canManageTrack,cleanOpeningChange}
+ trackForApplication,policeTrackEligibility,canManageTrack,
+ isCentralApplicationAuthority,cleanOpeningChange}
  from '../src/application-tracks-policy.js';
 import {applicationKey,cleanServiceApplication} from '../src/service-applications-policy.js';
 const id='298799630458552323',now='Eerste Inspecteur';
@@ -85,4 +86,21 @@ test('No opening action can bypass the trusted FiveM technical gate or create pe
  assert.match(routes,/policeTrackEligibility\(track\.id,id,source\.data\)/);
  assert.match(ui,/openingToggle/);
  assert.match(home,/href="\/sollicitatiecentrum\.html"/);
+});
+
+test('Central backup control requires current verified officer/corps role and signed Police identity',()=>{
+ assert.equal(isCentralApplicationAuthority(policeOfficer),true);
+ assert.equal(isCentralApplicationAuthority(corps),true);
+ for(const unauthorized of [
+  {...policeOfficer,discordPoliceRank:null},
+  {...policeOfficer,uid:'discord:'+id+'0'},
+  {...policeOfficer,departmentRoles:{politie:'middenkader'}},
+  {...policeOfficer,portalDeveloperReadOnly:true},
+  {...policeOfficer,portalTechnicalMode:true},
+  {...policeOfficer,departments:['ambulance']}
+ ])assert.equal(isCentralApplicationAuthority(unauthorized),false);
+ assert.equal(canManageTrack(policeOfficer,'ambulance',[]),true);
+ assert.equal(canManageTrack(policeOfficer,'brandweer',[]),true);
+ assert.equal(canManageTrack(policeOfficer,'depannage',[]),true);
+ assert.equal(canManageTrack(policeOfficer,'burger',[]),true);
 });

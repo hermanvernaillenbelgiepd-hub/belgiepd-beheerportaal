@@ -1,7 +1,8 @@
 import {createHmac,timingSafeEqual} from 'node:crypto';
 import {mayReadFortnightReport} from './fortnight-report-policy.js';
 import {roleForDepartment} from './leave-policy.js';
-import {APPLICATION_DEPARTMENTS,applicationTrack,trackForApplication,canManageTrack}
+import {APPLICATION_DEPARTMENTS,applicationTrack,trackForApplication,canManageTrack,
+ isCentralApplicationAuthority}
  from './application-tracks-policy.js';
 export const SERVICE_APPLICATION_DEPARTMENTS=Object.freeze(['brandweer','ambulance','depannage']);
 export const SERVICE_APPLICATION_COLLECTION='bpd_service_applications';
@@ -52,6 +53,7 @@ export function canViewServiceApplications(actor,dept,roster=[]){
  if(!APPLICATION_DEPARTMENTS.includes(dept)||!actor)return false;
  if(actor.uid!=='discord:'+actor.discordId)return false;
  if(actor.portalTechnicalMode===true&&actor.profileTechnicalAvailable===true&&actor.role==='beheerder')return true;
+ if(isCentralApplicationAuthority(actor))return true;
  if(dept==='burger')return actor.citizenCouncilVerified===true||
    (actor.role==='korpsleiding'&&roleForDepartment(actor,'politie')==='korpsleiding'&&
      actor.discordPoliceRank==='korpsleiding');
@@ -67,6 +69,7 @@ export function canReviewServiceApplications(actor,dept,roster=[]){
  if(!canViewServiceApplications(actor,dept,roster)||actor?.portalDeveloperReadOnly===true)
   return false;
  if(actor.portalTechnicalMode===true)return true;
+ if(isCentralApplicationAuthority(actor))return true;
  if(dept==='politie'||dept==='burger')
    return canManageTrack(actor,dept==='politie'?'politie_motard':'burger',roster)===true;
  if(!actor.departments?.includes(dept))return false;
