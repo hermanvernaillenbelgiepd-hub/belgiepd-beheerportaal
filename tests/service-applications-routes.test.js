@@ -74,8 +74,12 @@ const defaultMember=id=>({data:()=>({guildId:guild,roleIds:[],verifiedAt:now.val
 const auth=token=>({uid:'discord:'+(token==='second'?other:id),
  bpdDiscord:true,bpdGuildId:guild,firebase:{sign_in_provider:'custom'}});
 function options({active=true,db=mockDb(),getActor=actor}={}){
+ if(active&&!db.docs.has('bpd_service_application_openings/depannage'))
+  db.docs.set('bpd_service_application_openings/depannage',{
+   track:'depannage',department:'depannage',open:true,revision:1});
  return {
   requireReviewer:(req,_res,next)=>{req.bpd=getActor();next()},
+  requireManager:(req,_res,next)=>{req.bpd=getActor();next()},
   getSnapshot:async()=>({stale:false,data:roster}),
   verifyToken:async token=>auth(token),
   getMember:async candidate=>defaultMember(candidate),
@@ -110,11 +114,13 @@ test('intake uses only signed FiveM proofs, one document per service, separate a
  await withServer(options({db}),async api=>{
   const motivation='Ik wil de depannagedienst versterken en alle nodige opleidingen volgen.';
   let r=await api('submit','POST',{department:'depannage',motivation});
-  assert.equal(r.status,422);assert.equal(db.docs.size,0);
+  assert.equal(r.status,422);
+  assert.equal([...db.docs.keys()].filter(k=>k.startsWith('bpd_service_applications/')).length,0);
   const telemetry={discordId:id,totalPlaySeconds:36000,
    firstServerJoinAt:'2026-11-01T00:00:00.000Z'};
   r=await api('telemetry','POST',telemetry,'wrong-token');
-  assert.equal(r.status,401);assert.equal(db.docs.size,0);
+  assert.equal(r.status,401);
+  assert.equal([...db.docs.keys()].filter(k=>k.startsWith('bpd_fivem_verified_playtime/')).length,0);
   r=await api('telemetry','POST',telemetry,secret);
   assert.equal(r.status,202);
   assert.equal(db.docs.has('bpd_fivem_verified_playtime/'+id),true);
