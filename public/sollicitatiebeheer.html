@@ -87,7 +87,8 @@ html[data-bpd-theme="light"] .status{color:#204668;background:#e9f1fa}
 <option value="rejected">Afgewezen</option>
 <option value="withdrawn">Ingetrokken</option>
 </select></label>
-<label>Zoek kandidaat (Discord-ID)<input id="caseSearch" type="search" inputmode="numeric" autocomplete="off" placeholder="Zoek op Discord-ID" aria-label="Zoek kandidaat op Discord-ID"></label>
+<label>Zoek kandidaat (Discord-ID)<input id="caseSearch" type="search" inputmode="numeric" autocomplete="off" placeholder="Volledig Discord-ID" aria-label="Filter op Discord-ID of zoek een volledig ID"></label>
+<button id="caseSearchButton" class="action secondary" type="button">Zoek volledig ID</button>
 <button id="refresh" class="action" type="button">Vernieuwen</button>
 </div>
 <p id="feedback" class="status" role="status" aria-live="polite">Meld je aan met het bevoegde dienstaccount.</p>
@@ -326,7 +327,10 @@ async function load(){
  feedback('Bevoegdheden en sollicitatiedossiers controleren…');
  try{
   const dept=$('department').value;
-  const data=await api('review?dept='+encodeURIComponent(dept));
+  const search=$('caseSearch').value.trim();
+  const exactId=/^\d{15,22}$/.test(search)?search:null;
+  const data=await api('review?dept='+encodeURIComponent(dept)+
+    (exactId?'&discordId='+encodeURIComponent(exactId):''));
   if(data.enabled!==true){
    feedback('Sollicitaties zijn nog gesloten. De beoordelingswachtrij wordt pas actief zodra de vertrouwde FiveM-bron is vrijgegeven.');
    return;
@@ -340,7 +344,9 @@ async function load(){
    canDecide?'Je kunt beslissen over sollicitaties van deze hulpdienst. Een aanvaarding stelt niemand automatisch aan.':
    'Inzage alleen. Beoordelingen zijn voorbehouden aan geverifieerde dienstleiding.';
   $('overview').hidden=false;
-  feedback(rows.length+' dossiers voor deze hulpdienst'+(limited?' · resultaat begrensd tot 100':'')+'.');
+  feedback(data.exactSearch===true?
+   'Zoekresultaat voor het volledige Discord-ID: '+rows.length+' dossier(s).':
+   rows.length+' dossiers voor deze hulpdienst'+(limited?' · resultaat begrensd tot 100':'')+'.');
   render();
  }catch(error){feedback(error.message)}
  finally{$('refresh').disabled=false}
@@ -353,6 +359,16 @@ $('openingRefresh').onclick=()=>void loadOpening();
 $('openingToggle').onclick=()=>void toggleOpening();
 $('caseStatus').onchange=()=>{visibleCount=5;render()};
 $('caseSearch').addEventListener('input',()=>{visibleCount=5;render()});
+$('caseSearchButton').onclick=()=>{
+ const search=$('caseSearch').value.trim();
+ if(search&&!/^\d{15,22}$/.test(search)){
+  feedback('Geef het volledige Discord-ID (15–22 cijfers) op, of wis de zoekterm om de wachtrij te laden.');return;
+ }
+ void load();
+};
+$('caseSearch').addEventListener('keydown',event=>{
+ if(event.key==='Enter'){event.preventDefault();$('caseSearchButton').click()}
+});
 $('moreCases').onclick=()=>{visibleCount+=10;render()};
 (async()=>{
  try{
