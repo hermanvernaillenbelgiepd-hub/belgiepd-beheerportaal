@@ -74,9 +74,10 @@ html[data-bpd-theme="light"] .application-note{background:white;color:#17304a;bo
 <button id="login" class="action secondary" type="button">Aanmelden met Discord</button></nav></header>
 <main>
 <h1>Sollicitatiecentrum</h1>
-<p>Een afzonderlijke instroomprocedure per hulpdienst. Na een aanvaarde sollicitatie volgen de personeelsregistratie, eventuele stage en opleidingen via afzonderlijke, bevoegde stappen.</p>
-<div class="notice" role="status"><strong>Sollicitaties zijn momenteel niet geopend.</strong>
-<p>Je kunt je FiveM-toelatingsvoorwaarden alvast controleren. Via deze pagina wordt nog <strong>geen aanvraag ingediend</strong>, goedkeuring gegeven of Discord-rol toegekend.</p></div>
+<p>Een afzonderlijke instroomprocedure per hulpdienst. Je hebt geen Ambulance-, Brandweer- of Depannagerol en geen bestaande personeelsfiche nodig om je eigen voorwaarden te bekijken of, zodra aanvragen geopend zijn, te solliciteren. Na aanvaarding volgen de personeelsregistratie, eventuele stage en opleidingen via afzonderlijke, bevoegde stappen.</p>
+<div id="applicationOpeningNotice" class="notice" role="status" aria-live="polite">
+<strong id="applicationOpeningTitle">Sollicitaties zijn momenteel niet geopend.</strong>
+<p id="applicationOpeningDescription">Je kunt je FiveM-toelatingsvoorwaarden alvast controleren. Via deze pagina wordt nog <strong>geen aanvraag ingediend</strong>, goedkeuring gegeven of Discord-rol toegekend.</p></div>
 <section class="panel" aria-labelledby="precheckTitle">
 <div class="panel-header">
 <div><h2 id="precheckTitle">Mijn FiveM-toelatingscontrole</h2>
@@ -161,6 +162,20 @@ const fmtDate=value=>typeof value==='string'&&Number.isFinite(Date.parse(value))
 let auth=null,authSdk=null;
 const applicationDepts=['brandweer','ambulance','depannage'];
 const applicationName=dept=>names[dept]||dept;
+async function loadPublicApplicationStatus(){
+  // The backend switch is authoritative. Never imply submissions are open
+  // just because the UI is available; a failed check stays closed.
+  try{
+    const response=await fetch('/api/service-applications/status',{cache:'no-store'});
+    if(!response.ok)throw Error('Status tijdelijk niet bereikbaar');
+    const state=await response.json();
+    if(state.enabled!==true)return;
+    $('applicationOpeningTitle').textContent='Sollicitaties geopend voor Brandweer, Ambulance en Depannage.';
+    $('applicationOpeningDescription').textContent=
+      'Meld je aan met je eigen Discord-account. Een dienstrol of personeelsfiche is niet nodig om te solliciteren. Indienen kan alleen met recent, geverifieerd bewijs van minstens 10 FiveM-uren en 5 dagen. Aanvaarding kent geen roepnummer of rechten toe.';
+  }catch{/* Het veilige standaardbericht blijft gelden: aanvragen niet als geopend tonen. */}
+}
+void loadPublicApplicationStatus();
 function renderServiceWorkflow(){
  const enabled=applicationDepts.includes(selectedDept);
  $('applicationFormPanel').hidden=!enabled;
