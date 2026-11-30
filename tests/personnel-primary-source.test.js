@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {createPrimaryPersonnelSource,readPrimaryPersonnelSource,
  validatePrimaryPersonnelRows,PERSONNEL_PRIMARY_COLLECTION}
@@ -28,7 +29,20 @@ function mockDatabase(){
     }))};
   }})
  });
- return {docs,collection,batch:()=>{
+ return {docs,collection,
+  runTransaction:async callback=>callback({
+   get:async ref=>{
+    const data=docs.get(ref.path);
+    return {exists:!!data,data:()=>structuredClone(data),
+      get:key=>data?.[key]};
+   },
+   update:(ref,patch)=>{
+    const data=docs.get(ref.path);
+    if(!data)throw Error('Document missing');
+    docs.set(ref.path,{...data,...patch});
+   }
+  }),
+  batch:()=>{
    const ops=[];
    return {create:(ref,data)=>ops.push({ref,data}),
     async commit(){
@@ -77,10 +91,47 @@ test('Reject partial, duplicate and corrupt migrations instead of silently trust
  db.docs.set(ref,{...db.docs.get(ref),call:'999'});
  await assert.rejects(readPrimaryPersonnelSource(db),/consistent/);
 });
+test('Version 1 historical manifest with field-order differences safely upgrades without rewriting staff',async()=>{
+ const db=mockDatabase(),historic=roster();
+ await createPrimaryPersonnelSource(db,historic);
+ const manifestKey=PERSONNEL_PRIMARY_COLLECTION+'/_manifest';
+ const manifest=db.docs.get(manifestKey);
+ const original=validatePrimaryPersonnelRows(historic);
+ const legacyChecksum=createHash('sha256')
+  .update(JSON.stringify(original.records.map(r=>r.person))).digest('hex');
+ db.docs.set(manifestKey,{...manifest,version:1,checksum:legacyChecksum});
+ // Firestore may deserialize a map with different insertion order.
+ const first=original.records[0];
+ const key=PERSONNEL_PRIMARY_COLLECTION+'/'+first.key;
+ const originalDoc=db.docs.get(key);
+ db.docs.set(key,Object.fromEntries(Object.entries(originalDoc).reverse()));
+ await assert.rejects(readPrimaryPersonnelSource(db),/broncontrole/);
+ const fields=JSON.stringify([...db.docs.entries()].filter(([k])=>k!==manifestKey));
+ const result=await readPrimaryPersonnelSource(db,{verifyLegacy:async()=>historic});
+ assert.equal(result.count,historic.length);
+ assert.equal(db.docs.get(manifestKey).version,2);
+ assert.equal(db.docs.get(manifestKey).checksum,original.checksum);
+ assert.equal(JSON.stringify([...db.docs.entries()].filter(([k])=>k!==manifestKey)),fields);
+ assert.equal((await readPrimaryPersonnelSource(db)).count,historic.length);
+});
+test('Version 1 fallback never accepts a modified baseline by trusting old Sheet metadata',async()=>{
+ const db=mockDatabase(),historic=roster();
+ await createPrimaryPersonnelSource(db,historic);
+ const manifestKey=PERSONNEL_PRIMARY_COLLECTION+'/_manifest';
+ const ref=PERSONNEL_PRIMARY_COLLECTION+'/'+historic[0].dept+'_'+historic[0].personId;
+ const original=validatePrimaryPersonnelRows(historic);
+ const oldHash=createHash('sha256')
+  .update(JSON.stringify(original.records.map(r=>r.person))).digest('hex');
+ db.docs.set(manifestKey,{...db.docs.get(manifestKey),version:1,checksum:oldHash});
+ const base=db.docs.get(ref);
+ db.docs.set(ref,{...base,name:'AANPASSING ZONDER GOEDKEURING'});
+ await assert.rejects(readPrimaryPersonnelSource(db,{verifyLegacy:async()=>historic}),/consistent/);
+ assert.equal(db.docs.get(manifestKey).version,1);
+});
 test('MAIN source prioritizes committed Firestore before any legacy Google spreadsheet call',()=>{
  const server=getSource('src/server.js');
- assert.match(server,/const db=getFirestore\(\),existing=await readPrimaryPersonnelSource\(db\)/);
- assert.ok(server.indexOf('const db=getFirestore(),existing=await readPrimaryPersonnelSource(db)')<
+ assert.match(server,/const db=getFirestore\(\),existing=await readPrimaryPersonnelSource\(db,\{/);
+ assert.ok(server.indexOf('const db=getFirestore(),existing=await readPrimaryPersonnelSource(db,{')<
    server.indexOf('const legacy=await queryLive();'));
  assert.match(server,/if\(cache\.data && Date\.now\(\)<cache\.expires &&\s*\(!forceRefresh\|\|cache\.primary\)\)/);
  assert.match(server,/source:cache\.primary\?'firestore-primary':'legacy-backup'/);
