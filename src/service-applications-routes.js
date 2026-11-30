@@ -5,6 +5,8 @@ import {getAuth} from 'firebase-admin/auth';
 import {discordSessionFresh} from './portal-session-policy.js';
 import {getFirestore} from 'firebase-admin/firestore';
 import {timingSafeEqual} from 'node:crypto';
+import {publicApplicationQuestions,cleanInteractiveApplication,TRAINING_REFUSAL_REASON}
+ from './application-quiz.js';
 import {APPLICATION_TRACKS,APPLICATION_DEPARTMENTS,APPLICATION_OPENINGS_COLLECTION,
  applicationTrack,trackForApplication,policeTrackEligibility,canManageTrack,
  isCentralApplicationAuthority,cleanOpeningChange}
@@ -26,6 +28,17 @@ function safeApplication(doc){
  if(!result)return null;
  return {...result,createdAt:typeof result.createdAt==='string'?result.createdAt:result.createdAt?.toDate?.()?.toISOString()||null,
   updatedAt:typeof result.updatedAt==='string'?result.updatedAt:result.updatedAt?.toDate?.()?.toISOString()||null};
+}
+function safeReviewerApplication(data){
+ const entry=safeApplication(data);
+ if(!entry)return null;
+ return {...entry,applicantName:data.applicantName||null,
+  experienceLevel:data.experienceLevel||null,
+  experienceDetails:data.experienceDetails||'',
+  expectations:data.expectations||'',strengths:data.strengths||'',
+  trainingWilling:data.trainingWilling??null,
+  quizSummary:data.quiz?.total?{total:data.quiz.total,
+   correctCount:data.quiz.correctCount,version:data.quiz.version}:null};
 }
 function evidenceStateFromDoc(data,id,env,now){
  return evaluateSignedServiceEvidence(data,id,env.BPD_FIVEM_EVIDENCE_SECRET,now);
@@ -101,6 +114,12 @@ export function installServiceApplicationRoutes(app,{
    canOverride:isCentralApplicationAuthority(req.bpd)};
   next();
  }
+ // Only prompts/options are public: never publish answer keys or scores.
+ app.get('/api/service-applications/questions',(req,res)=>{
+  res.set('Cache-Control','no-store');
+  try{return res.json(publicApplicationQuestions(req.query?.department))}
+  catch{return denied(res,400,'Onbekende sollicitatiedienst')}
+ });
  // Opening switches are independently audited operational decisions. They
  // do NOT bypass the technical trusted-FiveM gate or the applicant checks.
  app.get('/api/service-applications/status',async(_req,res)=>{
@@ -181,9 +200,11 @@ export function installServiceApplicationRoutes(app,{
  });
  app.post('/api/service-applications/submit',ownDiscord,async(req,res)=>{
   if(!statusOpen(env))return denied(res,503,'Sollicitaties zijn nog gesloten');
-  let application;
-  try{application=cleanServiceApplication(req.body)}
-  catch(e){return denied(res,e.status||400,e.message)}
+  let application,interactive;
+  try{
+   application=cleanServiceApplication(req.body);
+   interactive=cleanInteractiveApplication(req.body,application.department);
+  }catch(e){return denied(res,e.status||400,e.message)}
   const id=req.serviceApplicant.id,db=dbFactory();
   const track=trackForApplication(application.department,application.track);
   try{
@@ -209,15 +230,26 @@ export function installServiceApplicationRoutes(app,{
     const old=await tx.get(ref);
     if(!isOpen(opening.data()))throw issue('Deze sollicitatie is intussen gesloten',409);
     if(old.exists)throw issue('Voor deze sollicitatie bestaat al een aanvraag',409);
+    const rejected=interactive.trainingWilling===false;
     tx.create(ref,{department:application.department,track:track.id,discordId:id,
-     motivation:application.motivation,status:'submitted',revision:1,
+     motivation:application.motivation,applicantName:interactive.applicantName,
+     experienceLevel:interactive.experienceLevel,
+     experienceDetails:interactive.experienceDetails,
+     expectations:interactive.expectations,strengths:interactive.strengths,
+     trainingWilling:interactive.trainingWilling,quiz:interactive.quiz,
+     status:rejected?'rejected':'submitted',revision:1,
      eligibilityVerifiedAt:proof.verifiedAt,createdAt:at,updatedAt:at,
-     decisionReason:null,decidedBy:null});
-    tx.create(audit,{action:'submitted',by:id,at,reason:'Kandidaat heeft zelf ingediend',
-     evidenceCheckedAt:proof.verifiedAt,personnelRightsChanged:false});
+     decisionReason:rejected?TRAINING_REFUSAL_REASON:null,
+     decidedBy:rejected?'system:training_requirement':null});
+    tx.create(audit,{action:rejected?'auto_rejected_training':'submitted',by:id,
+     decidedBy:rejected?'system:training_requirement':null,at,
+     reason:rejected?TRAINING_REFUSAL_REASON:'Kandidaat heeft zelf ingediend',
+     evidenceCheckedAt:proof.verifiedAt,trainingWilling:interactive.trainingWilling,
+     personnelRightsChanged:false,discordRolesChanged:false});
    });
    return res.status(201).json({submitted:true,department:application.department,
-    track:track.id,status:'submitted',
+    track:track.id,status:interactive.trainingWilling===false?'rejected':'submitted',
+    automaticRejection:interactive.trainingWilling===false,
     automaticPersonnelEntry:false,automaticDiscordRoles:false});
   }catch(e){return denied(res,e.status||503,e.status?e.message:'Sollicitatie kon niet worden opgeslagen')}
  });
@@ -260,7 +292,7 @@ export function installServiceApplicationRoutes(app,{
      const item=snap.data(),track=tracks[i];
      if(item?.department!==dept||item.discordId!==searchId||
         (item.track||item.department)!==track.id)return [];
-     const result=safeApplication(item);
+     const result=safeReviewerApplication(item);
      return result?[result]:[];
     });
     return res.json({...restricted(env),department:dept,reviewer:true,
@@ -270,7 +302,7 @@ export function installServiceApplicationRoutes(app,{
    }
    const query=await dbFactory().collection(SERVICE_APPLICATION_COLLECTION)
     .where('department','==',req.serviceReviewer.dept).limit(101).get();
-   const rows=query.docs.slice(0,100).map(x=>safeApplication(x.data()))
+   const rows=query.docs.slice(0,100).map(x=>safeReviewerApplication(x.data()))
     .filter(Boolean).sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||'')));
    return res.json({...restricted(env),department:req.serviceReviewer.dept,
     reviewer:true,canDecide:req.serviceReviewer.canDecide,
@@ -291,7 +323,7 @@ export function installServiceApplicationRoutes(app,{
      return denied(res,404,'Sollicitatie niet gevonden');
     const events=await ref.collection('audit').orderBy('at','desc').limit(40).get();
     return res.json({department:track.department,track:track.id,
-     case:safeApplication(snap.data()),
+     case:safeReviewerApplication(snap.data()),
      history:events.docs.map(x=>{const v=x.data();
       return {action:v.action,by:v.by,at:v.at,reason:v.reason,
        from:v.from||null,to:v.to||null,
