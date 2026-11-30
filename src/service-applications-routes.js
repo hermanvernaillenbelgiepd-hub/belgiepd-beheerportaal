@@ -4,6 +4,9 @@
 import {getAuth} from 'firebase-admin/auth';
 import {getFirestore} from 'firebase-admin/firestore';
 import {timingSafeEqual} from 'node:crypto';
+import {APPLICATION_TRACKS,APPLICATION_DEPARTMENTS,APPLICATION_OPENINGS_COLLECTION,
+ applicationTrack,trackForApplication,policeTrackEligibility,canManageTrack,cleanOpeningChange}
+ from './application-tracks-policy.js';
 import {verifiedDiscordIdentity,USER_COLLECTION} from './user-access.js';
 import {
  SERVICE_APPLICATION_DEPARTMENTS,SERVICE_APPLICATION_COLLECTION,
@@ -26,9 +29,22 @@ function evidenceStateFromDoc(data,id,env,now){
  return evaluateSignedServiceEvidence(data,id,env.BPD_FIVEM_EVIDENCE_SECRET,now);
 }
 const statusOpen=env=>serviceApplicationsReady(env);
-const restricted=env=>({enabled:statusOpen(env),departments:SERVICE_APPLICATION_DEPARTMENTS,
+const restricted=env=>({enabled:statusOpen(env),departments:APPLICATION_DEPARTMENTS,
+ tracks:APPLICATION_TRACKS.map(x=>({...x})),
  applicationsRequireTrustedEvidence:true,automaticPersonnelEntry:false,
  automaticDiscordRoles:false});
+const isOpen=doc=>doc?.open===true;
+async function trackOpen(db,track){
+ const doc=await db.collection(APPLICATION_OPENINGS_COLLECTION).doc(track).get();
+ return isOpen(doc.data());
+}
+async function readOpenings(db){
+ const docs=await Promise.all(APPLICATION_TRACKS.map(t=>
+   db.collection(APPLICATION_OPENINGS_COLLECTION).doc(t.id).get()));
+ return Object.fromEntries(APPLICATION_TRACKS.map((t,i)=>[t.id,{
+   open:isOpen(docs[i].data()),revision:docs[i].data()?.revision||0
+ }]));
+}
 export function installServiceApplicationRoutes(app,{
  requireReviewer,getSnapshot,
  verifyToken=token=>getAuth().verifyIdToken(token),
@@ -60,8 +76,9 @@ export function installServiceApplicationRoutes(app,{
   if(!statusOpen(env))return req.method==='GET'?
    res.json({...restricted(env),cases:[],reviewer:false}):
    denied(res,503,'Sollicitaties zijn nog gesloten');
-  const dept=String(req.query?.dept||req.params?.dept||'');
-  if(!SERVICE_APPLICATION_DEPARTMENTS.includes(dept))
+  const trackId=String(req.params?.track||req.params?.dept||'');
+  const dept=String(req.query?.dept||applicationTrack(trackId)?.department||trackId);
+  if(!APPLICATION_DEPARTMENTS.includes(dept))
    return denied(res,400,'Ongeldige hulpdienst');
   let roster;
   try{
