@@ -384,8 +384,7 @@ test('Candidate gets no quiz score or key; NEE is automatically rejected with a 
   assert.equal(stored.status,'rejected');
   assert.equal(stored.trainingWilling,false);
   assert.equal(stored.decidedBy,'system:training_requirement');
-  assert.equal(stored.quiz.total,8);
-  assert.equal(stored.quiz.correctCount>=0,true);
+  assert.equal(stored.quiz,null);
   assert.equal([...db.docs.values()].some(d=>d.action==='auto_rejected_training'),true);
   r=await api('me');
   assert.equal(r.status,200);assert.equal(r.data.cases[0].status,'rejected');
