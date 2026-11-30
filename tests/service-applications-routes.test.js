@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import {once} from 'node:events';
 import {installServiceApplicationRoutes} from '../src/service-applications-routes.js';
+import {publicApplicationQuestions} from '../src/application-quiz.js';
 const id='298799630458552323',other='298799630458552324',guild='298799630458552325';
 const now=new Date('2026-11-24T14:15:00.000Z'),secret='r'.repeat(44);
 const env={DISCORD_GUILD_ID:guild,BPD_ENABLE_SERVICE_APPLICATIONS:'true',
@@ -62,6 +63,14 @@ async function withServer(options,run){
  const server=app.listen(0,'127.0.0.1');await once(server,'listening');
  const base='http://127.0.0.1:'+server.address().port+'/api/service-applications/';
  const api=async(path,method='GET',body,token='candidate')=>{
+  // Existing submission-flow tests supply valid interactive answers by default.
+  // Explicit trainingWilling values (including null) pass through unchanged.
+  if(path==='submit'&&body?.department&&body.trainingWilling===undefined){
+   const questions=publicApplicationQuestions(body.department).questions;
+   body={applicantName:'Test Kandidaat',experienceLevel:'none',
+    experienceDetails:'',expectations:'',strengths:'',trainingWilling:true,
+    quizAnswers:Object.fromEntries(questions.map(q=>[q.id,q.options[0].value])),...body};
+  }
   const response=await fetch(base+path,{method,headers:{Authorization:'Bearer '+token,
    ...(body?{'Content-Type':'application/json'}:{})},
    ...(body?{body:JSON.stringify(body)}:{})});
