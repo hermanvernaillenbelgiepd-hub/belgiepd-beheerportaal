@@ -133,6 +133,9 @@ html[data-bpd-theme="light"] :is(.application-note,.application-track){backgroun
 <input id="applicationDiscordId" class="application-text" readonly aria-readonly="true" placeholder="Aanmelden met Discord">
 <label class="application-field" for="applicantName">Naam of roleplaynaam (verplicht)</label>
 <input id="applicantName" class="application-text" type="text" minlength="2" maxlength="90" autocomplete="nickname" placeholder="Naam zoals je bij BelgiëPD gekend bent">
+<label class="application-field" for="applicantAge">Leeftijd (in jaren)</label>
+<input id="applicantAge" class="application-text" type="number" min="1" max="120" step="1" inputmode="numeric" placeholder="Je leeftijd; geen geboortedatum">
+<p class="muted">Je leeftijd wordt alleen getoond aan bevoegd beoordelingskader. Er volgt geen automatische beslissing op basis van leeftijd.</p>
 </section>
 <section class="application-form-section" aria-label="Opleidingsbereidheid">
 <h3>2. Verplichte opleiding</h3>
@@ -161,8 +164,25 @@ html[data-bpd-theme="light"] :is(.application-note,.application-track){backgroun
 <textarea id="experienceDetails" class="application-note" maxlength="1500" placeholder="Bij welke dienst, wat heb je geleerd, of wat wil je nog leren?"></textarea>
 </section>
 
+<section class="application-form-section" aria-label="Hiërarchie">
+<h3>5. Samenwerking en hiërarchie</h3>
+<p>Kun je bevelen en richtlijnen opvolgen van een leidinggevende die jonger is dan jezelf?</p>
+<div class="application-training" role="radiogroup" aria-label="Richtlijnen van jongere leidinggevende">
+<label><input name="followsYoungerLeader" type="radio" value="yes"> JA</label>
+<label><input name="followsYoungerLeader" type="radio" value="no"> NEE</label>
+</div>
+<p>Heb je respect voor de hiërarchie en de bevoegdheden van leidinggevenden?</p>
+<div class="application-training" role="radiogroup" aria-label="Respect voor hiërarchie">
+<label><input name="respectsHierarchy" type="radio" value="yes"> JA</label>
+<label><input name="respectsHierarchy" type="radio" value="no"> NEE</label>
+</div>
+<p class="muted">Je antwoorden worden door de bevoegde leiding beoordeeld. Een NEE op deze vragen leidt niet automatisch tot weigering; een gespreksronde kan verduidelijking geven.</p>
+</section>
 <section class="application-form-section" aria-label="Motivatie">
-<h3>5. Motivatie</h3>
+<h3>6. Motivatie en persoonlijke voorstelling</h3>
+<label class="application-field" for="applicationIntroduction">Stel jezelf voor in minstens 5 volledige zinnen (verplicht)</label>
+<textarea id="applicationIntroduction" class="application-note" minlength="70" maxlength="2500"
+ placeholder="Wie ben je? Wat vind je belangrijk? Waar ben je goed in? Wat wil je leren? Waarom past deze dienst bij jou?"></textarea>
 <label class="application-field" for="applicationMotivation">Waarom wil je deze hulpdienst versterken? (40–3000 tekens)</label>
 <textarea id="applicationMotivation" class="application-note" minlength="40" maxlength="3000"
  placeholder="Schrijf je persoonlijke motivatie voor deze hulpdienst. Vermeld geen medische of andere gevoelige privégegevens."></textarea>
@@ -172,7 +192,7 @@ html[data-bpd-theme="light"] :is(.application-note,.application-track){backgroun
 <textarea id="applicationStrengths" class="application-note" maxlength="1200"></textarea>
 </section>
 <div class="application-form-section">
-<h3>6. Controleren en indienen</h3>
+<h3>7. Controleren en indienen</h3>
 <p class="muted">Controleer de antwoorden zorgvuldig voordat je definitief indient. Quizantwoorden en scores worden niet teruggekoppeld aan de kandidaat.</p>
 </div>
 <div class="application-action-row">
@@ -245,7 +265,7 @@ function renderApplicationQuiz(){
 }
 function refreshTrainingNotice(){
  const no=document.querySelector('input[name="trainingWilling"]:checked')?.value==='no';
- for(const name of ['Voorkennisquiz','Ervaring','Motivatie']){
+ for(const name of ['Voorkennisquiz','Ervaring','Hiërarchie','Motivatie']){
   const section=document.querySelector('.application-form-section[aria-label="'+name+'"]');
   if(section)section.hidden=no;
  }
@@ -377,7 +397,7 @@ function renderServiceWorkflow(){
   const card=document.createElement('div');card.className='application-entry';
   const title=document.createElement('strong');
   title.textContent=trackName(item.track||item.department)+' · '+{
-   submitted:'Ingediend',reviewing:'In behandeling',accepted:'Aanvaard',
+   submitted:'Ingediend',reviewing:'In behandeling',interview:'Uitgenodigd voor gespreksronde',accepted:'Aanvaard',
    rejected:'Afgewezen',withdrawn:'Ingetrokken'
   }[item.status];
   const date=document.createElement('span');
@@ -386,6 +406,13 @@ function renderServiceWorkflow(){
   if(item.decisionReason){
    const note=document.createElement('p');
    note.textContent='Beslissing: '+item.decisionReason;card.append(note);
+  }
+  if(item.status==='interview'){
+   const invite=document.createElement('p');
+   invite.textContent='Je bent uitgenodigd voor een gespreksronde. '+
+    (item.interviewAt?'Gepland op '+fmtDate(item.interviewAt)+'. ':'Het tijdstip wordt nog meegedeeld. ')+
+    (item.interviewChannel?'Locatie/kanaal: '+item.interviewChannel+'.':'');
+   card.append(invite);
   }
   if(item.status==='accepted'){
    const next=document.createElement('p');
@@ -397,7 +424,7 @@ function renderServiceWorkflow(){
    next.textContent='Dit dossier blijft bewaard. Neem voor eventuele verdere stappen contact op met de bevoegde leiding.';
    card.append(next);
   }
-  if(['submitted','reviewing'].includes(item.status)){
+  if(['submitted','reviewing','interview'].includes(item.status)){
    const withdraw=document.createElement('button');
    withdraw.className='action secondary';withdraw.type='button';
    withdraw.textContent='Aanvraag intrekken';
@@ -435,6 +462,12 @@ async function loadWorkflow(){
 }
 async function submitApplication(){
  const motivation=$('applicationMotivation').value.trim();
+ const applicantAge=Number($('applicantAge').value);
+ const introduction=$('applicationIntroduction').value.trim();
+ const followsYoungerLeader=document.querySelector('input[name="followsYoungerLeader"]:checked')?.value;
+ const respectsHierarchy=document.querySelector('input[name="respectsHierarchy"]:checked')?.value;
+ const sentenceCount=introduction.split(/(?<=[.!?])\s+|\n+/u)
+   .filter(part=>part.trim().split(/\s+/).filter(Boolean).length>=3).length;
  const applicantName=$('applicantName').value.trim();
  const experienceLevel=$('experienceLevel').value;
  const experienceDetails=$('experienceDetails').value.trim();
@@ -452,8 +485,13 @@ async function submitApplication(){
    $('applicationAvailability').textContent='Beantwoord eerst alle acht quizvragen.';return;
   }
   if(!['none','limited','experienced'].includes(experienceLevel)||
-    !applicationDepts.includes(selectedDept)||motivation.length<40||motivation.length>3000){
-   $('applicationAvailability').textContent='Vul je ervaringsniveau en motivatie (40–3000 tekens) in.';return;
+    !applicationDepts.includes(selectedDept)||motivation.length<40||motivation.length>3000||
+    !Number.isSafeInteger(applicantAge)||applicantAge<1||applicantAge>120||
+    introduction.length<70||introduction.length>2500||sentenceCount<5||
+    !['yes','no'].includes(followsYoungerLeader)||!['yes','no'].includes(respectsHierarchy)){
+   $('applicationAvailability').textContent=
+    'Controleer je leeftijd, de voorstelling (minstens 5 zinnen), motivatie, ervaring en beide hiërarchievragen.';
+   return;
   }
  }
  if(willingness==='no'&&!confirm('Je koos NEE voor de verplichte opleiding. Na bevestiging wordt je sollicitatie automatisch geweigerd en gelogd. Wil je dit bevestigen?'))return;
@@ -462,6 +500,10 @@ async function submitApplication(){
  try{
   const saved=await applicationApi('submit','POST',{department:selectedDept,track:selectedTrack,
    motivation:willingness==='no'?'':motivation,applicantName,
+   applicantAge:willingness==='yes'?applicantAge:null,
+   introduction:willingness==='yes'?introduction:'',
+   followsYoungerLeader:willingness==='yes'?followsYoungerLeader==='yes':null,
+   respectsHierarchy:willingness==='yes'?respectsHierarchy==='yes':null,
    experienceLevel:willingness==='no'&&!experienceLevel?'not_provided':experienceLevel,
    experienceDetails:willingness==='no'?'':experienceDetails,
    expectations:willingness==='no'?'':expectations,
