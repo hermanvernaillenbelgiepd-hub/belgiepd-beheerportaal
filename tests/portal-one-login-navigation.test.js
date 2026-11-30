@@ -20,6 +20,8 @@ test('navigation reuses one safe, short-lived permissions view across pages',()=
  assert.match(section,/fetchView\('\/api\/citizen-staff\/access'\)/);
  assert.match(section,/results\.every\(result=>result\.status<500\)/);
  assert.match(nav,/if\(!user\)\{clearNavView\(\)/);
+ assert.match(nav,/setInterval\(\(\)=>\{/);
+ assert.match(nav,/renderVerifiedNavigation\(auth\.currentUser\)/);
  assert.doesNotThrow(()=>new Script(nav));
 });
 
@@ -52,7 +54,8 @@ test('server still verifies Firebase bearer tokens, approved access and current 
  assert.match(server,/verifiedDiscordIdentity\(verified,member,process\.env\.DISCORD_GUILD_ID\)/);
  assert.match(server,/if\s*\(!entry \|\| !Array\.isArray\(entry\.departments\)/);
  const oauth=read('src/discord-portal-access.js');
- assert.match(oauth,/DISCORD_PORTAL_MAX_AGE_MS=7\*24\*60\*60\*1000/);
+ assert.match(oauth,/DISCORD_PORTAL_MAX_AGE_MS=24\*60\*60\*1000/);
+ assert.match(server,/portalSessionAllowed\(verified\)/);
  const policy=read('src/verified-police-cadre.js');
  assert.match(policy,/VERIFIED_CORPS_SESSION_MS=8\*60\*60\*1000/);
 });
