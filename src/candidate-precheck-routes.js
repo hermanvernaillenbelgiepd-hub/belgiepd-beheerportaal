@@ -1,6 +1,7 @@
 // A candidate can check THEIR OWN FiveM API prerequisites, without a
 // personnel account. No application submission or privilege grant exists here.
 import {getAuth} from 'firebase-admin/auth';
+import {discordSessionFresh} from './portal-session-policy.js';
 import {getFirestore} from 'firebase-admin/firestore';
 import {verifiedDiscordIdentity,USER_COLLECTION} from './user-access.js';
 import {readPersonalBpdAppHours,fivemEligibility} from './bpd-app-hours.js';
@@ -42,6 +43,8 @@ export function installCandidatePrecheckRoutes(app,{
   catch{return res.status(401).json({error:'Discord-aanmelding ongeldig of verlopen'})}
   const candidate=verified?.uid?.startsWith('discord:')?verified.uid.slice(8):'';
   if(!isDiscordId(candidate))return res.status(403).json({error:'Eigen Discord-login vereist'});
+  if(!discordSessionFresh(verified,now().getTime()))
+   return res.status(401).json({error:'Je Discord-sessie van 24 uur is verlopen'});
   let member,account;
   try{[member,account]=await Promise.all([getMember(candidate),getAccount(candidate)])}
   catch{return res.status(503).json({error:'Discord-gegevens tijdelijk niet controleerbaar'})}

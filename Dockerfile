@@ -80,6 +80,8 @@ RUN node --test tests/personnel-roster-responsive-consistency.test.js
 RUN node --test tests/service-scoped-dossier-author.test.js
 RUN node --test tests/roster-header-no-emoji-flash.test.js
 RUN node --test tests/leave-shared-request-history.test.js
+RUN node --test tests/personnel-primary-source.test.js
+RUN node --test tests/portal-session-identity.test.js
 RUN node --test tests/portal-one-login-navigation.test.js
 RUN node --test tests/service-role-hierarchy-instructor.test.js
 RUN node --test tests/portal-service-scoped-navigation.test.js

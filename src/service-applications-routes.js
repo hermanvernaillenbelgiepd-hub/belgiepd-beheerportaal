@@ -2,6 +2,7 @@
 // accounts; every service-lead review repeats the current dossier authorization.
 // No route provisions personnel, callsigns, permissions, or Discord roles.
 import {getAuth} from 'firebase-admin/auth';
+import {discordSessionFresh} from './portal-session-policy.js';
 import {getFirestore} from 'firebase-admin/firestore';
 import {timingSafeEqual} from 'node:crypto';
 import {APPLICATION_TRACKS,APPLICATION_DEPARTMENTS,APPLICATION_OPENINGS_COLLECTION,
@@ -60,6 +61,8 @@ export function installServiceApplicationRoutes(app,{
   let decoded;
   try{decoded=await verifyToken(bearer)}
   catch{return denied(res,401,'Discord-aanmelding verlopen of ongeldig')}
+  if(!discordSessionFresh(decoded,now().getTime()))
+   return denied(res,401,'Je Discord-sessie van 24 uur is verlopen; meld je opnieuw aan');
   const id=decoded?.uid?.startsWith('discord:')?decoded.uid.slice(8):'';
   if(!ID.test(id))return denied(res,403,'Een persoonlijke Discord-login is vereist');
   let member,account;

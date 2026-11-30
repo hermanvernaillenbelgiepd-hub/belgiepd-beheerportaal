@@ -781,9 +781,9 @@ html:not([data-bpd-theme="dark"]) .dossier-score-trend.trend-insufficient{color:
 html:not([data-bpd-theme="dark"]) .siv-restriction-dossier-banner{
  background:#fff4da;color:#604012;border-color:#d9a765}
 html:not([data-bpd-theme="dark"]) .siv-restriction-dossier-banner a{color:#184d83}
-</style></head>
-<body class="bpd-unified-dossier"><header><div><strong>🛡️ BelgiëPD</strong> / Personeelsfiches</div><nav><a href="/">Dashboard</a><a href="/gebruikersbeheer.html" data-personnel-staff hidden>Gebruikersbeheer</a><a href="/rollen-opleidingen.html" data-personnel-staff hidden>Opleidingen</a><a href="/weekrapporten.html" data-personnel-staff hidden>Weekrapporten</a><a href="/dossiercentrum.html" data-personnel-staff hidden>Dossiercentrum</a><a href="/sanctieoverzicht.html" data-personnel-staff hidden>Sanctieoverzicht</a><a href="/bronnen.html" title="Bronnen en afbeeldingslicenties">Bronnen</a><button id="login" type="button">Aanmelden</button></nav></header>
-<main><div class="personnel-overview"><h1>Personeelslijst</h1><p>Beheer bestaande personeelsfiches per hulpdienst. Discord ID en officiële rang blijven beschermd. Google Sheets blijven als bron intact; wijzigingen worden afzonderlijk in Firestore bewaard.</p><button id="personnelQuickCreate" class="personnel-quick-create" type="button" hidden>＋ Nieuw personeelslid</button></div>
+</style><!--bpdEarlyClass--><script>document.documentElement.classList.add('bpd-reference-ui');try{var t=localStorage.getItem('bpdPortalThemeV1');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-bpd-theme',t)}catch(e){}</script><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" id="bpdReferenceDashboardStyles" href="/bpd-reference-dashboard.css"><link rel="stylesheet" id="bpdAdaptiveLayoutStyles" href="/bpd-adaptive-layout.css"><link rel="stylesheet" id="bpdInterFont" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"><link rel="stylesheet" id="bpdModernStyles" href="/bpd-modern.css?v=20261124"><link rel="stylesheet" id="bpdUiIconStyles" href="/bpd-ui-icons.css"></head>
+<body class="bpd-unified-dossier"><script>if(self===top)document.body.classList.add('bpd-shell')</script><header><div><strong>🛡️ BelgiëPD</strong> / Personeelsfiches</div><nav><a href="/">Dashboard</a><a href="/gebruikersbeheer.html" data-personnel-staff hidden>Gebruikersbeheer</a><a href="/rollen-opleidingen.html" data-personnel-staff hidden>Opleidingen</a><a href="/weekrapporten.html" data-personnel-staff hidden>Weekrapporten</a><a href="/dossiercentrum.html" data-personnel-staff hidden>Dossiercentrum</a><a href="/sanctieoverzicht.html" data-personnel-staff hidden>Sanctieoverzicht</a><a href="/bronnen.html" title="Bronnen en afbeeldingslicenties">Bronnen</a><button id="login" type="button">Aanmelden</button></nav></header>
+<main><div class="personnel-overview"><h1>Personeelslijst</h1><p>Beheer bestaande personeelsfiches per hulpdienst. Discord-ID en officiële rang blijven beschermd. Firestore wordt de primaire personeelsbron zodra de gecontroleerde overname is voltooid; de oude spreadsheets zijn uitsluitend historische back-up.</p><button id="personnelQuickCreate" class="personnel-quick-create" type="button" hidden>＋ Nieuw personeelslid</button></div>
 <div id="notice" class="notice" role="status" aria-live="polite">Aanmeldstatus controleren…</div>
 <section id="accessHelp" class="card" hidden>
 <h2>Personeelskoppeling of portaaltoegang ontbreekt</h2>
@@ -3282,9 +3282,14 @@ async function load(){
     $('dept').value=prevDept&&prevDept!=='all'&&(data.departments||[]).includes(prevDept)
       ?prevDept:defaultDept;
     $('mode').hidden=data.canViewPersonnelDiagnostics!==true;
-    $('mode').textContent=createEnabled&&!writesEnabled?'Nieuwe personeelsfiches en Discord-koppelingen zijn beschikbaar. Bestaande bronfiches blijven alleen-lezen en Google Sheets worden niet aangepast.':!writesEnabled?'Voorbereidingsmodus: bestaande personeelswijzigingen zijn uitgeschakeld; Google Sheets blijven ongewijzigd.':
-      data.overridesActive?'Firestore-wijzigingen zijn actief in de personeelsweergaven. Google Sheets blijven als terugvalbron behouden.':
-        'Testmodus: wijzigingen worden in Firestore opgeslagen, maar nog niet gebruikt als hoofdgegevensbron.';
+    const sourceNotice=data.personnelSource==='firestore-primary'?
+      'Personeelsbasis: Firestore is primair; de oude Sheets worden niet meer voor het rooster ingelezen.':
+      'Personeelsbasis: historische overname naar Firestore nog niet bevestigd; oude bron blijft alleen-lezen.';
+    $('mode').textContent=sourceNotice+' '+(createEnabled&&!writesEnabled?
+      'Nieuwe personeelsfiches zijn beschikbaar. Bestaande historische fiches blijven beschermd.':
+      !writesEnabled?'Bestaande personeelswijzigingen zijn momenteel uitgeschakeld.':
+      data.overridesActive?'Firestore-personeelswijzigingen zijn actief.':
+      'Personeelswijzigingen zijn nog niet als portaalhoofdgegevensbron ingeschakeld.');
     // Eénmalige beveiligde deeplink vanuit Weekrapporten/Dossiercentrum:
     // de personeelslijst bepaalt of dit dossier echt voor de gebruiker zichtbaar is.
     const query=new URLSearchParams(window.location.search);

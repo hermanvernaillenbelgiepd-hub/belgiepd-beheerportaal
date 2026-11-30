@@ -10,8 +10,10 @@ import {firebaseDiagnostic} from './firebase-diagnostics.js';
 import { discordConfig } from './discord-utils.js';
 import {discordBotToken} from './discord-bot-refresh.js';
 import {verifyGuildAuthorizationRoles} from './discord-guild-authorization.js';
+import {createGuildSessionRoleResolver} from './discord-session-roles.js';
 import {probeBelgiumPdDiscordUsers} from './bpd-discord-users-probe.js';
 import { discordPortalAccess } from './discord-portal-access.js';
+import {portalSessionAllowed} from './portal-session-policy.js';
 import {ensureVerifiedMiddleAccess,stillEligibleAutoCadre,AUTO_CADRE_SOURCE} from './verified-mid-cadre-access.js';
 import {ensureVerifiedRegularAccess,stillEligibleAutoRegular,AUTO_REGULAR_SOURCE} from './verified-regular-personnel-access.js';
 import {verifiedPoliceBasicRole,ensureVerifiedPoliceBasicAccess,autoPoliceBasicActive,hideUnverifiedAutoPoliceBasic} from './verified-police-basic-access.js';
@@ -92,6 +94,7 @@ import {readPoliceSeriesAssignments} from './police-series-store.js';
 import {overlayPoliceSeriesAssignments} from './police-series-policy.js';
 import {installPersonnelLifecycleRoutes} from './personnel-lifecycle-routes.js';
 import {PERSONNEL_IDENTITY_NAMES,projectCanonicalPersonnelNames} from './personnel-identity-policy.js';
+import {readPrimaryPersonnelSource,createPrimaryPersonnelSource} from './personnel-primary-source.js';
 import {installPersonnelReturnReviewRoutes} from './personnel-return-review-routes.js';
 import {PERSONNEL_LIFECYCLE_COLLECTION,lifecycleKey,overlayPersonnelLifecycle} from './personnel-lifecycle-policy.js';
 import {installPersonnelActivityRoutes} from './personnel-activity-routes.js';
@@ -278,8 +281,9 @@ app.use('/api',async(req,res,next)=>{
  }
 });
 installRoleRoutes(app,{getSnapshot,onSpecialtyChanged:()=>{cache.expires=0;}});
-// The live personnel view remains sourced from Sheets during the transition.
- // Including citizens in the snapshot does NOT re-enable retired citizen dossiers.
+// Firestore is the permanent primary source. The historical normalized
+ // sheet baseline is adopted ONCE without overwriting existing Firestore edits.
+ // Including citizens in the snapshot does NOT re-enable retired dossiers.
 const allDepts=['politie','brandweer','ambulance','depannage','burger'];
 const docs={
   politie:'POLITIE!A3:R300', ambulance:'AMBULANCE!A3:K150',
@@ -287,7 +291,11 @@ const docs={
   burger:'BURGERS!A3:H180'
 };
 const auxiliaryPersonnelRanges={brandweerInfo:'BrandweerInfo!A1:M150'};
-const cache={expires:0,data:null,fetchedAt:null,pending:null};
+const cache={expires:0,data:null,fetchedAt:null,pending:null,primary:false};
+// Coalesce concurrent, independently authorized read-only roster projections.
+// No completed result is cached here: a subsequent request always sees
+// current Firestore overlays. Explicit forceRefresh calls bypass this queue.
+const snapshotInFlight=new Map();
 const personnelLifecycleCache={until:0,docs:null,pending:null};
 function invalidatePersonnelLifecycle(){
  personnelLifecycleCache.until=0;personnelLifecycleCache.docs=null;
@@ -322,6 +330,16 @@ function accessList(){
 // Security tradeoff: revocations may take up to 15 seconds to take effect.
 // Do not cache sensitive role or approval changes longer than this.
 const authDocCache=new Map();
+const currentDiscordMember=createGuildSessionRoleResolver({
+ verify:id=>verifyGuildAuthorizationRoles(id),
+ onRoleChange:async(id,roles,memberExists)=>{
+   await getFirestore().collection('bpd_discord_auth').doc(id).set({
+     roleIds:roles,verifiedAt:memberExists?Date.now():0,
+     botRefreshedAt:Date.now()
+   },{merge:true});
+   authDocCache.delete('bpd_discord_auth:'+id);
+ }
+});
 async function cachedAuthDoc(collection,id){
   const key=collection+':'+id,now=Date.now(),old=authDocCache.get(key);
   if(old?.snapshot&&old.expires>now)return old.snapshot;
@@ -342,6 +360,10 @@ async function requireUser(req,res,next){
   try {
     if (!getApps().length) initializeApp({credential:applicationDefault(),projectId:process.env.FIREBASE_PROJECT_ID});
     const verified=await getAuth().verifyIdToken(token);
+    // Firebase refreshes ID tokens automatically: enforce the ORIGINAL
+    // Discord auth_time, not the refreshed token's issued-at timestamp.
+    if(!portalSessionAllowed(verified))
+      return res.status(401).json({error:'Je Discord-sessie van 24 uur is verlopen. Meld je opnieuw aan met Discord.'});
     // Google-noodtoegang blijft bestaan. Discord krijgt enkel de bestaande,
     // persoonlijk gemapte rechten uit de allowlist; geen rollen op basis van ID alleen.
     let email,entry,discordId,discordMember=null,manualRoleRecovery=null,
@@ -365,7 +387,10 @@ async function requireUser(req,res,next){
       && verified.firebase?.sign_in_provider==='custom' && verified.bpdDiscord===true){
       const id=String(verified.uid||'').replace(/^discord:/,'');
       if(!/^\d{15,22}$/.test(id))return res.status(403).json({error:'Discord-identiteit ongeldig'});
-      const member=(await cachedAuthDoc('bpd_discord_auth',id)).data();
+      const storedMember=(await cachedAuthDoc('bpd_discord_auth',id)).data();
+      // Share a single independent guild proof for concurrent page requests.
+      // Permissions are recalculated from the live roles, not cached 24h.
+      const member=await currentDiscordMember(id,storedMember,process.env.DISCORD_GUILD_ID);
       discordMember=member;
       if(!verifiedDiscordIdentity(verified,member,process.env.DISCORD_GUILD_ID))
         return res.status(403).json({error:'Discord-verificatie verlopen. Meld je opnieuw aan met Discord.'});
@@ -375,7 +400,7 @@ async function requireUser(req,res,next){
       // modules, but may save ONLY validated visual-design settings.
       // Evaluate BEFORE any automatic role provisioning; do not create a staff
       // account or modify operational permissions for this identity.
-      const developerGrant=(await store.collection(DEVELOPER_VIEWER_COLLECTION).doc(id).get()).data();
+      const developerGrant=(await cachedAuthDoc(DEVELOPER_VIEWER_COLLECTION,id)).data();
       if(developerViewerEligible(verified,member,managed.data(),
        process.env,Date.now(),developerGrant)){
        req.bpd=readOnlyDeveloperActor(verified.uid,id);
@@ -437,7 +462,7 @@ async function requireUser(req,res,next){
       if(isDesignOnlyApiPath(req.path)&&
        !approvedManagedEntry(managed.data(),id)&&
        managed.get('status')!=='blocked'){
-       const design=await store.collection(DESIGN_GRANTS_COLLECTION).doc(id).get();
+       const design=await cachedAuthDoc(DESIGN_GRANTS_COLLECTION,id);
        const developer=developerDesignActor(verified.uid,id,design.data());
        if(developer){req.bpd=developer;return next()}
       }
@@ -662,21 +687,77 @@ async function queryLive(){
   return plan.records.map(row=>({...row.personnel,source:'google-sheets',
     sourceRow:row.sourceRow}));
 }
-async function getSourceSnapshot(forceRefresh=false){
-  if(!forceRefresh&&cache.data && Date.now()<cache.expires) return {data:cache.data,fetchedAt:cache.fetchedAt,stale:false};
-  if(!cache.pending){
-    cache.pending=queryLive().then(rows=>{cache.data=rows;cache.fetchedAt=new Date().toISOString();cache.expires=Date.now()+cacheMs;}).finally(()=>{cache.pending=null});
+async function queryPreferredPersonnelSource(){
+  // Fictitious fixtures never migrate into production Firestore.
+  if(process.env.BPD_TEST_FIXTURES==='true')
+    return {rows:await queryLive(),primary:false};
+  const db=getFirestore(),existing=await readPrimaryPersonnelSource(db);
+  if(existing)return existing;
+  // Only for the first, validated adoption. The retired Sheet is read-only
+  // and is NEVER queried again after the complete Firestore manifest exists.
+  const legacy=await queryLive();
+  try{
+    const adopted=await createPrimaryPersonnelSource(db,legacy);
+    console.info('Firestore-personeelsbasis gecontroleerd en geactiveerd',
+      'records='+adopted.count);
+    return adopted;
+  }catch(error){
+    // Concurrent first requests may race to create the same atomic batch.
+    // Re-read the winner before allowing any fallback to the old source.
+    try{
+      const winner=await readPrimaryPersonnelSource(db);
+      if(winner)return winner;
+    }catch{/* Incomplete or unavailable data must never be treated as primary. */}
+    console.warn('Firestore-personeelsbasis nog niet geactiveerd:',
+      typeof error?.code==='string'?error.code.slice(0,40):'broncontrole');
+    // Keep serving the unchanged overlay-aware roster; no half migration.
+    return {rows:legacy,primary:false};
   }
-  try {await cache.pending;return {data:cache.data,fetchedAt:cache.fetchedAt,stale:false};}
-  catch(err){
-    console.error('Sheets synchronisatie mislukt:',err.code||err.message||'fout');
-    if(cache.data) return {data:cache.data,fetchedAt:cache.fetchedAt,stale:true};
+}
+async function getSourceSnapshot(forceRefresh=false){
+  // The committed Firestore historical baseline is immutable. A protected
+  // mutation still re-reads CURRENT Firestore edits/lifecycle in getSnapshot;
+  // forceRefresh must not re-download an unmaintained Google sheet.
+  if(cache.data && Date.now()<cache.expires &&
+     (!forceRefresh||cache.primary))
+    return {data:cache.data,fetchedAt:cache.fetchedAt,
+      source:cache.primary?'firestore-primary':'legacy-backup',stale:false};
+  if(!cache.pending){
+    cache.pending=queryPreferredPersonnelSource().then(result=>{
+      cache.data=result.rows;
+      cache.primary=result.primary===true;
+      cache.fetchedAt=new Date().toISOString();
+      cache.expires=Date.now()+cacheMs;
+    }).finally(()=>{cache.pending=null});
+  }
+  try{
+    await cache.pending;
+    return {data:cache.data,fetchedAt:cache.fetchedAt,
+      source:cache.primary?'firestore-primary':'legacy-backup',stale:false};
+  }catch(err){
+    console.warn('Personeelsbasis niet beschikbaar:',
+      typeof err?.code==='string'?err.code.slice(0,40):'broncontrole');
+    if(cache.data)return {data:cache.data,fetchedAt:cache.fetchedAt,
+      source:cache.primary?'firestore-primary':'legacy-backup',stale:true};
     throw err;
   }
 }
 // Only read Firestore edits into shared personnel snapshots after the pilot is approved.
 // Read-only Sheets remain intact for rollback and comparison.
-async function getSnapshot({forceRefresh=false,includeArchived=false}={}){
+async function getSnapshot(options={}){
+ const opts={forceRefresh:options?.forceRefresh===true,
+   includeArchived:options?.includeArchived===true};
+ if(opts.forceRefresh)return buildSnapshot(opts);
+ const key=opts.includeArchived?'archive':'active';
+ const existing=snapshotInFlight.get(key);
+ if(existing)return existing;
+ const pending=buildSnapshot(opts).finally(()=>{
+   if(snapshotInFlight.get(key)===pending)snapshotInFlight.delete(key);
+ });
+ snapshotInFlight.set(key,pending);
+ return pending;
+}
+async function buildSnapshot({forceRefresh=false,includeArchived=false}={}){
   const base=await getSourceSnapshot(forceRefresh);
   const on=personnelDataEnabled(process.env);
   const [created,edits,specialties,rosterConfigs,identityAliases,policeSeries,identityNames]=await Promise.all([
@@ -800,7 +881,7 @@ app.get('/api/data',requireUser,async(req,res)=>{
     res.json({mode:'live-readonly',role:req.bpd.role,departments:req.bpd.departments,
       fetchedAt:snap.fetchedAt,stale:snap.stale,
       employees:snap.data.filter(p=>req.bpd.departments.includes(p.dept))});
-  }catch(_err){res.status(503).json({error:'Google Sheets kon niet worden gelezen. Controleer serviceaccount en API-toegang.'});}
+  }catch(_err){res.status(503).json({error:'De personeelsbron is momenteel niet beschikbaar. Controleer de Firestore-basis.'});}
 });
 // Dossierlinks zijn gevoeliger dan gewone personeelsgegevens.
 // Nooit meesturen met /api/data. Alleen rollen met expliciet beheerrecht mogen de link opvragen.

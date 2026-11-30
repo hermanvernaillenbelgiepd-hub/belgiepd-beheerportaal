@@ -1,0 +1,76 @@
+// One-way canonical baseline: an immutable normalized legacy roster is
+// copied ONCE into Firestore. Existing Firestore-created staff, approved edits,
+// specialization state, police series, names and lifecycle audits remain the
+// authoritative overlays and are NOT copied, overwritten or reset by this step.
+// After a complete manifest exists, Google Sheets is never queried for roster.
+import {createHash} from 'node:crypto';
+export const PERSONNEL_PRIMARY_COLLECTION='bpd_personnel_primary_baseline';
+const MANIFEST='_manifest';
+const VALID_DEPARTMENTS=new Set(['politie','brandweer','ambulance','depannage','burger']);
+const MAX_PERSONNEL=475;
+const ID=/^\d{15,22}$/;
+const cleanRow=row=>{
+ const safe=JSON.parse(JSON.stringify(row));
+ delete safe.sourceCells;
+ delete safe.legacyGrid;
+ delete safe.aliases;
+ return {...safe,source:'firestore-primary'};
+};
+const fingerprint=rows=>createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+export function validatePrimaryPersonnelRows(rows){
+ if(!Array.isArray(rows)||rows.length<10||rows.length>MAX_PERSONNEL)
+  throw Error('Personeelsmigratie: onvolledige of te grote basislijst');
+ const known=new Set(),normal=[];
+ for(const raw of rows){
+  if(!raw||!VALID_DEPARTMENTS.has(raw.dept)||!ID.test(String(raw.personId||''))||
+     typeof raw.name!=='string'||!raw.name.trim())
+    throw Error('Personeelsmigratie: ongeldige identiteit in basislijst');
+  const key=raw.dept+'_'+raw.personId;
+  if(known.has(key))throw Error('Personeelsmigratie: dubbele dienstidentiteit');
+  known.add(key);
+  normal.push({key,person:cleanRow(raw)});
+ }
+ if(!normal.some(x=>x.person.dept==='politie'))
+  throw Error('Personeelsmigratie: politiepersoneelsbron ontbreekt');
+ normal.sort((a,b)=>a.key.localeCompare(b.key));
+ return {records:normal,checksum:fingerprint(normal.map(x=>x.person))};
+}
+export async function readPrimaryPersonnelSource(db){
+ const collection=db.collection(PERSONNEL_PRIMARY_COLLECTION);
+ const manifest=await collection.doc(MANIFEST).get();
+ if(!manifest.exists)return null;
+ const header=manifest.data();
+ if(header?.version!==1||header.status!=='complete'||
+    !Number.isSafeInteger(header.count)||header.count<10||
+    header.count>MAX_PERSONNEL||!/^[a-f0-9]{64}$/.test(String(header.checksum||'')))
+  throw Error('Firestore-personeelsbasis heeft geen geldige migratiemarkering');
+ const results=await collection.limit(MAX_PERSONNEL+2).get();
+ const records=results.docs.filter(doc=>doc.id!==MANIFEST)
+  .sort((a,b)=>a.id.localeCompare(b.id));
+ if(records.length!==header.count||results.size!==header.count+1)
+  throw Error('Firestore-personeelsbasis is niet compleet');
+ const prepared=validatePrimaryPersonnelRows(records.map(doc=>doc.data()));
+ if(prepared.checksum!==header.checksum||
+    prepared.records.some((r,i)=>r.key!==records[i].id))
+  throw Error('Firestore-personeelsbasis is niet consistent');
+ return {rows:prepared.records.map(x=>x.person),count:records.length,
+   primary:true,fetchedAt:header.createdAt};
+}
+export async function createPrimaryPersonnelSource(db,legacyRows,now=new Date()){
+ const prepared=validatePrimaryPersonnelRows(legacyRows);
+ const collection=db.collection(PERSONNEL_PRIMARY_COLLECTION);
+ const manifest=collection.doc(MANIFEST);
+ const old=await manifest.get();
+ if(old.exists)return readPrimaryPersonnelSource(db);
+ const batch=db.batch();
+ for(const entry of prepared.records)
+  batch.create(collection.doc(entry.key),entry.person);
+ batch.create(manifest,{status:'complete',version:1,
+  count:prepared.records.length,checksum:prepared.checksum,
+  createdAt:now.toISOString(),source:'one-time-readonly-legacy-import',
+  legacySheetsModified:false,permissionsModified:false,
+  historicalDossiersModified:false});
+ await batch.commit(); // Atomic: no marker without every personnel record.
+ return {rows:prepared.records.map(x=>x.person),
+   count:prepared.records.length,primary:true,fetchedAt:now.toISOString()};
+}

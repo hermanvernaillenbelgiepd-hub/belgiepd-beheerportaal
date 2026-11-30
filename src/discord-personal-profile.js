@@ -1,4 +1,5 @@
 import {getAuth} from 'firebase-admin/auth';
+import {discordSessionFresh} from './portal-session-policy.js';
 import {getFirestore} from 'firebase-admin/firestore';
 import {verifiedDiscordIdentity} from './user-access.js';
 import {recognizeRoles} from './role-catalog.js';
@@ -43,6 +44,8 @@ export function installDiscordPersonalProfileRoutes(app,{getSnapshot}){
     let id,member;
     try{
       const decoded=await getAuth().verifyIdToken(match[1]);
+      if(!discordSessionFresh(decoded))
+        return res.status(401).json({error:'Je Discord-sessie van 24 uur is verlopen'});
       id=decoded.uid?.startsWith('discord:')?decoded.uid.slice(8):'';
       if(!isDiscordId(id))return res.status(403).json({error:'Gebruik je eigen Discord-login'});
       const doc=await getFirestore().collection('bpd_discord_auth').doc(id).get();

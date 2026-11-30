@@ -1,5 +1,6 @@
 import {getApps,initializeApp,applicationDefault} from 'firebase-admin/app';
 import {getAuth} from 'firebase-admin/auth';
+import {discordSessionFresh} from './portal-session-policy.js';
 import {getFirestore} from 'firebase-admin/firestore';
 import {ROSTER_COLUMN_COLLECTION,rosterConfig} from './roster-column-config.js';
 import {AE_DISCORD_ROLES,verifiedSyncRoles} from './organogram-placement-policy.js';
@@ -213,6 +214,8 @@ export function installMemberDashboardRoutes(app,{getSnapshot,accessList,require
         credential:applicationDefault(),projectId:process.env.FIREBASE_PROJECT_ID
       });
       const decoded=await getAuth().verifyIdToken(token);
+      if(!discordSessionFresh(decoded))
+        return res.status(401).json({error:'Je Discord-sessie van 24 uur is verlopen. Meld je opnieuw aan.'});
       const id=typeof decoded.uid==='string'&&decoded.uid.startsWith('discord:')?
         decoded.uid.slice(8):'';
       if(!discordId.test(id))return res.status(403).json({error:'Een Discord-login is vereist'});

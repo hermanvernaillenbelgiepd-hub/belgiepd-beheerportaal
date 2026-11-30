@@ -120,7 +120,9 @@ export function installPersonnelEditorRoutes(app,{requireUser,requireDossierUser
               (p.dept!=='politie'||x.label!=='LRD (Recherche)'))
             .map(x=>({label:x.label.slice(0,64),value:x.value.slice(0,90)})):[],
           revision:Number.isSafeInteger(edit?.revision)?edit.revision:0,
-          source:edit?'firestore-overlay':p.source==='firestore-created'?'firestore-created':'google-sheets',
+          source:edit?'firestore-overlay':
+            p.source==='firestore-created'?'firestore-created':
+            p.source==='firestore-primary'?'firestore-primary':'legacy-backup',
           canEdit:canOpenDossier&&canEditGeneralPersonnelInfo(req.bpd,p),
           canRename:canOpenDossier&&canRenameLowerPolice(req.bpd,p),
           canEditIdentity:canOpenDossier&&canEditGeneralPersonnelInfo(req.bpd,p),
@@ -157,6 +159,7 @@ export function installPersonnelEditorRoutes(app,{requireUser,requireDossierUser
         rankOptions:allowedPoliceGradeChoices(req.bpd),
         createRanks:Object.fromEntries(allowed.filter(dept=>canCreatePersonnel(req.bpd,dept)).map(dept=>[dept,dept==='politie'?allowedPoliceEntryRanks(req.bpd):TEST_RANKS[dept]])),
         overridesActive:process.env.BPD_PERSONNEL_OVERRIDES_ACTIVE==='true',
+        personnelSource:snapshot.source||'legacy-backup',
         sourceStale:snapshot.stale,limited:edits.size===400,statuses:EDITABLE_STATUSES});
     }catch(e){return safeResponse(res,e)}
   });

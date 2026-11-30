@@ -61,6 +61,28 @@
     adaptive.href='/bpd-adaptive-layout.css';
     document.head.append(adaptive);
   }
+  if(!document.getElementById('bpdInterFont')){
+    const font=document.createElement('link');
+    font.id='bpdInterFont';font.rel='stylesheet';
+    font.href='https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap';
+    document.head.append(font);
+  }
+  if(!document.getElementById('bpdEmojiIcons')){
+    const icons=document.createElement('script');
+    icons.id='bpdEmojiIcons';icons.src='/bpd-icons.js?v=20261124';icons.defer=true;
+    document.head.append(icons);
+  }
+  if(!document.getElementById('bpdModernStyles')){
+    const modern=document.createElement('link');
+    modern.id='bpdModernStyles';modern.rel='stylesheet';
+    modern.href='/bpd-modern.css?v=20261124';
+    document.head.append(modern);
+  }
+  if(!document.getElementById('bpdLightSurfaces')){
+    const ls=document.createElement('script');
+    ls.id='bpdLightSurfaces';ls.src='/bpd-light-surfaces.js?v=20261124';ls.defer=true;
+    document.head.append(ls);
+  }
   if(!document.querySelector('script[data-bpd-visual-design]')){
     const design=document.createElement('script');
     design.src='/bpd-visual-design.js';
@@ -624,7 +646,8 @@
       if(!apps.length)return;
       const authSdk=await import('https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js');
       let request=0;
-      authSdk.onAuthStateChanged(authSdk.getAuth(apps[0]),async user=>{
+      const auth=authSdk.getAuth(apps[0]);
+      const renderVerifiedNavigation=async user=>{
         const turn=++request;
         document.getElementById('bpdCitizenDossiersLink')?.remove();
         if(!user){clearNavView();showDeveloperReadOnlyLabel(false);
@@ -691,11 +714,59 @@
           if(context?.visible===true)pages.push('admin');
           showVerified([...new Set(pages)]);
         }catch{if(turn===request)show(SAFE)}
-      });
+      };
+      // Firebase refreshes technical ID tokens; the user-facing session is
+      // measured from authTime and never extended past 24 hours.
+      let expiryTimer;
+      const onIdentityChange=async user=>{
+        clearTimeout(expiryTimer);
+        if(user?.uid?.startsWith('discord:')){
+          try{
+            const result=await user.getIdTokenResult();
+            const started=Date.parse(result.authTime);
+            const remaining=24*60*60*1000-(Date.now()-started);
+            const endDiscordSession=async()=>{
+              if(auth.currentUser?.uid!==user.uid)return;
+              try{await authSdk.signOut(auth)}finally{
+                // Clear any previously displayed protected personnel details.
+                if(location.pathname!=='/discord-status.html')
+                  location.replace('/discord-status.html');
+              }
+            };
+            if(!Number.isFinite(started)||remaining<=0){
+              await endDiscordSession();return;
+            }
+            expiryTimer=setTimeout(()=>void endDiscordSession(),remaining);
+          }catch{/* Server-side 24-hour check remains authoritative. */}
+        }
+        return renderVerifiedNavigation(user);
+      };
+      authSdk.onAuthStateChanged(auth,onIdentityChange);
+      // Keep navigation current during a long open page without OAuth prompts.
+      setInterval(()=>{
+        if(auth.currentUser&&document.visibilityState==='visible'){
+          clearNavView();
+          void renderVerifiedNavigation(auth.currentUser);
+        }
+      },60*1000);
     }catch{/* Navigation is non-authoritative; keep public links only. */}
   }
   function watchUnreadLeaveReturns(){
-    let count=0,unread=0,authenticated=null,requestSeq=0;
+    let count=0,unread=0,authenticated=null,requestSeq=0,reading=false,lastPoll=0;
+    const noticeCacheKey='bpdPortalNotificationCountsV1';
+    const noticeTtl=90*1000;
+    const restore=user=>{
+      try{
+        const saved=JSON.parse(sessionStorage.getItem(noticeCacheKey)||'null');
+        if(saved?.uid===user.uid&&Number.isInteger(saved.count)&&
+           Number.isInteger(saved.unread)&&Number.isFinite(saved.at)&&
+           Date.now()-saved.at>=0&&Date.now()-saved.at<noticeTtl){
+          count=Math.max(0,saved.count);unread=Math.max(0,saved.unread);
+          lastPoll=saved.at;return true;
+        }
+      }catch{/* Private browsing remains supported */}
+      return false;
+    };
     const mark=()=>{
       for(const link of document.querySelectorAll('a[href^="/meldingen.html"]')){
         const existing=link.querySelector('.bpd-action-warning');
@@ -709,8 +780,9 @@
         if(!existing)link.append(badge);
       }
     };
-    const poll=async()=>{
-      if(!authenticated)return;
+    const poll=async(force=false)=>{
+      if(!authenticated||reading||!force&&Date.now()-lastPoll<noticeTtl)return;
+      reading=true;lastPoll=Date.now();
       const seq=++requestSeq;
       try{
         const token=await authenticated.getIdToken();
@@ -747,8 +819,13 @@
           queue.add('leave-decision:'+x.id);personalUnread++;
         }
         count=queue.size;unread=personalUnread;mark();
-        setTimeout(mark,500);
+        try{
+          sessionStorage.setItem(noticeCacheKey,JSON.stringify({
+            uid:authenticated.uid,at:Date.now(),count,unread
+          }));
+        }catch{/* Private browsing remains supported */}
       }catch{/* Keep the last authorized marker until next refresh. */}
+      finally{reading=false}
     };
     (async()=>{
       try{
@@ -758,11 +835,20 @@
         if(!sdk.getApps().length)return;
         const authSdk=await import('https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js');
         authSdk.onAuthStateChanged(authSdk.getAuth(sdk.getApps()[0]),user=>{
-          authenticated=user;count=0;unread=0;mark();if(user)void poll();
+          authenticated=user;count=0;unread=0;
+          if(!user){lastPoll=0;try{sessionStorage.removeItem(noticeCacheKey)}catch{}}
+          else restore(user);
+          mark();
+          // Don't start seven independent notifications requests in the
+          // critical initial page-paint window or on each page navigation.
+          if(user)setTimeout(()=>{if(authenticated===user)void poll()},1400);
         });
         setInterval(()=>{if(authenticated&&document.visibilityState!=='hidden')void poll()},120000);
         window.addEventListener('focus',()=>{if(authenticated)void poll()});
-        window.addEventListener('bpd-notifications-refresh',()=>{if(authenticated)void poll()});
+        window.addEventListener('bpd-notifications-refresh',()=>{
+          lastPoll=0;try{sessionStorage.removeItem(noticeCacheKey)}catch{}
+          if(authenticated)void poll(true);
+        });
       }catch{/* The navigation remains usable when notices are offline. */}
     })();
     const region=document.querySelector('#bpdSidebar .bpd-side-links')||

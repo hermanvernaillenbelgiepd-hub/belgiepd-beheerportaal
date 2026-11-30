@@ -1,6 +1,6 @@
 // An authenticated Discord ID is only a login identity, never a role grant.
 // A manually approved, unique mapping in BPD_ACCESS_JSON remains required.
-export const DISCORD_PORTAL_MAX_AGE_MS=7*24*60*60*1000;
+export const DISCORD_PORTAL_MAX_AGE_MS=24*60*60*1000;
 const ID=/^\d{15,22}$/;
 export function discordPortalAccess(decoded,allowlist,member,guildId,now=Date.now()){
   if(!decoded||decoded.firebase?.sign_in_provider!=='custom'
