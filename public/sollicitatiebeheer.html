@@ -261,8 +261,12 @@ async function showHistory(item,card,button){
   detail.append(summary);
   for(const event of data.history||[]){
    const p=document.createElement('p');p.className='note';
-   p.textContent=(states[event.action]||event.action)+' · '+fmt(event.at)+
-    ' · '+(event.by||'Onbekend')+' · '+(event.reason||'');
+   p.textContent=(event.action==='override'?'OVERRULE':(states[event.action]||event.action))+
+    (event.from||event.to?' ('+(states[event.from]||event.from||'—')+' → '+
+     (states[event.to]||event.to||'—')+')':'')+' · '+fmt(event.at)+
+    ' · '+(event.by||'Onbekend')+
+    (event.previousDecidedBy?' · Vorige beoordelaar: '+event.previousDecidedBy:'')+
+    ' · '+(event.reason||'');
    detail.append(p);
   }
   card.append(detail);
