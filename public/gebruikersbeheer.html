@@ -507,7 +507,7 @@ header button{padding:7px 10px;font-size:12px}
 <h3>Bestuurslid voordragen</h3>
 <form id="boardNominationForm">
 <div class="grid">
-<div><label for="boardTarget">Discord-ID van kandidaat</label><button id="boardOwn" class="alt" type="button">Mijn eigen DC-ID invullen</button><input id="boardTarget" pattern="[0-9]{15,22}" maxlength="22" required placeholder="Discord-ID van goedgekeurd personeelsaccount"></div>
+<div><label for="boardTarget">Discord-ID van kandidaat</label><button id="boardUseMyId" class="alt" type="button">Mijn eigen DC-ID invullen</button><input id="boardTarget" pattern="[0-9]{15,22}" maxlength="22" required placeholder="Discord-ID van goedgekeurd personeelsaccount"></div>
 <div><label for="boardReason">Motivering (minimaal 15 tekens)</label><input id="boardReason" minlength="15" maxlength="500" required placeholder="Reden voor de voorgestelde bestuursaanstelling"></div>
 </div>
 <fieldset><legend>Specifieke bestuursmachtigingen, standaard geen</legend>
@@ -1669,7 +1669,7 @@ async function boardRefresh(){
     $('boardTableWrap').hidden=true;
   }
 }
-$('boardOwn').onclick=async()=>{
+$('boardUseMyId').onclick=async()=>{
  try{
   const result=await api('/api/board/overview');
   $('boardTarget').value=result.actorDiscordId||'';
