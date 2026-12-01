@@ -128,13 +128,20 @@ export function installManualRoleRoutes(app,{requireUser,getSnapshot}){
   app.get('/api/users/manual-role-requests',requireUser,async(req,res)=>{
     try{
       const db=getFirestore(),access=await rights(req.bpd,db);
-      if(!access.propose)return res.status(403).json({error:'Geen toegang tot rolherstel'});
+      // Every already-approved Discord member may view ONLY their own request.
+      // A managerial overview remains restricted to authorized cadre.
+      const selfOnly=!access.propose;
+      if(selfOnly&&!approvedManagedEntry((await db.collection(USER_COLLECTION)
+        .doc(req.bpd.discordId).get()).data(),req.bpd.discordId))
+        return res.status(403).json({error:'Een goedgekeurd portaalaccount is vereist'});
       const snap=await db.collection(STORE).limit(200).get();
       if(snap.size===200)throw error(503,'Het rolhersteloverzicht heeft de limiet bereikt');
-      const records=snap.docs.map(d=>d.data()).filter(d=>access.board||
-        req.bpd.role==='beheerder'||req.bpd.departments?.includes(d.dept))
+      const records=snap.docs.map(d=>d.data()).filter(d=>selfOnly?
+        (d.discordId===req.bpd.discordId&&d.requestedBy===req.bpd.uid):
+        (access.board||req.bpd.role==='beheerder'||req.bpd.departments?.includes(d.dept)))
         .filter(d=>VALID_ID.test(d.discordId)).map(brief);
-      return res.json({requests:records,roleCatalog:MANUAL_ROLE_CATALOG,canPropose:true,
+      return res.json({requests:records,roleCatalog:MANUAL_ROLE_CATALOG,canPropose:access.propose,
+        canRequestOwn:true,actorDiscordId:req.bpd.discordId,
         canApprove:access.manager,canApproveCitizenCouncil:access.manager&&canConfirmCitizenCouncil(req.bpd),
         board:access.board,
         canSoloApprove:access.manager&&isVerifiedTechnicalRoleApprover(req.bpd),
@@ -145,13 +152,14 @@ export function installManualRoleRoutes(app,{requireUser,getSnapshot}){
     let data;try{data=payload(req.body)}catch(e){return respond(res,e)}
     try{
       const db=getFirestore(),access=await rights(req.bpd,db);
-      if(!access.propose)return res.status(403).json({error:'Geen bevoegdheid om rolherstel aan te vragen'});
-      if(isCitizenCouncilRequest(data)&&!access.board&&!canConfirmCitizenCouncil(req.bpd))
+      const own=data.discordId===req.bpd.discordId;
+      if(!access.propose&&!own)return res.status(403).json({error:'Geen bevoegdheid om voor anderen rolherstel aan te vragen'});
+      if(isCitizenCouncilRequest(data)&&!own&&!access.board&&!canConfirmCitizenCouncil(req.bpd))
         throw error(403,'Burgerraad moet door Bestuur, geverifieerde Korpsleiding of technisch beheer worden voorgedragen');
       await confirmCitizenPersonnel(data);
       await confirmBasicPersonnel(data);
-      if(data.discordId===req.bpd.discordId)
-        return res.status(403).json({error:'Eigen rolherstel aanvragen of goedkeuren is niet mogelijk'});
+      // A request creates NO permissions. Applicants may request for themselves;
+      // the independent decision endpoint below still rejects self-approval.
       const subjectRef=db.collection(USER_COLLECTION).doc(data.discordId);
       const [subject,member]=await Promise.all([
         subjectRef.get(),db.collection('bpd_discord_auth').doc(data.discordId).get()
@@ -160,9 +168,13 @@ export function installManualRoleRoutes(app,{requireUser,getSnapshot}){
         throw error(409,'De medewerker moet eerst zelf zijn Discord-lidmaatschap in het portaal verifiëren');
       if(subject.exists&&subject.get('status')==='blocked')
         throw error(409,'Een geblokkeerd account kan niet via rolherstel geactiveerd worden');
+      if(own&&!approvedManagedEntry(subject.data(),data.discordId))
+        throw error(403,'Je moet eerst een goedgekeurd portaalaccount hebben');
+      if(own&&!req.bpd.departments?.includes(data.dept))
+        throw error(403,'Vraag rolherstel aan voor een hulpdienst waarin je reeds actief bent');
       const record=subject.exists?subject.data():{status:'pending',candidateDepartments:[data.dept]};
       const candidate={...record,candidateDepartments:[...new Set([...(record.candidateDepartments||[]),data.dept])]};
-      if(!access.board&&!isCitizenCouncilRequest(data)&&
+      if(!own&&!access.board&&!isCitizenCouncilRequest(data)&&
          !canChangeUser(req.bpd,data.discordId,candidate,{role:data.role,departments:[data.dept]}))
         throw error(403,'Je mag voor deze medewerker of kaderrol geen verzoek indienen');
       const ref=db.collection(STORE).doc(data.dept+'_'+data.discordId);
@@ -170,9 +182,10 @@ export function installManualRoleRoutes(app,{requireUser,getSnapshot}){
         const current=await tx.get(ref);
         if(current.get('status')==='pending')throw error(409,'Voor deze medewerker en dienst loopt al een verzoek');
         tx.set(ref,{...data,roleLabel:manualRoleLabel(data.dept,data.role,data.functionId),status:'pending',
+          selfRequested:own,
           requestedBy:req.bpd.uid,requestedAt:FieldValue.serverTimestamp(),
           expiresAt:new Date(Date.now()+30*86400000)});
-        tx.create(ref.collection('audit').doc(),{action:'requested',
+        tx.create(ref.collection('audit').doc(),{action:own?'self_requested':'requested',
           actorUid:req.bpd.uid,reason:data.reason,role:data.role,
           roleLabel:manualRoleLabel(data.dept,data.role,data.functionId),
           functionId:data.functionId||null,at:FieldValue.serverTimestamp()});
