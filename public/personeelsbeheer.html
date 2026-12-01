@@ -2078,7 +2078,10 @@ function setupDossierTabs(){
       </div>
     </section>
     <section class="landscape-cell" data-sheet-tile="specialisaties">
-      <h3>Specialisaties</h3>
+      <h3>Specialisaties
+        <button id="sheetMotardEdit" class="alt" type="button" hidden>🏍 MOTARD-status aanpassen</button>
+      </h3>
+      <p id="sheetMotardFeedback" class="subtle" role="status" hidden></p>
       <div id="sheetSpecialties" class="sheet-specialties">Specialisaties laden…</div>
     </section>
     <section class="landscape-cell" data-sheet-tile="movements">
@@ -4300,12 +4303,14 @@ function sheetSpecialtyRows(rows){
     return;
   }
   const actual=(rows||[]).filter(x=>x.status&&
-    !['Niet ingevuld','Onbekend'].includes(String(x.status)));
+    (selected?.dept==='politie'&&x.label==='Motor'||
+     !['Niet ingevuld','Onbekend'].includes(String(x.status))));
   if(!actual.length){container.textContent='Nog geen geregistreerde specialisaties.';return}
   for(const item of actual){
     const chip=document.createElement('span');chip.className='sheet-chip';
     const status=String(item.status||'—');
-    chip.textContent=String(item.label||'Specialisatie')+' · '+status;
+    chip.textContent=(item.label==='Motor'?'MOTARD':String(item.label||'Specialisatie'))+
+      ' · '+status;
     if(['Nee','Niet toegestaan','Afgekeurd'].includes(status))
       chip.classList.add('sheet-chip-negative');
     container.append(chip);
@@ -5588,6 +5593,24 @@ function showStaffRoles(roleData,rosterSeries){
   root.append(p,q);
 }
 let specialtyRevision=0,specialtyItems=[];
+$('sheetMotardEdit').onclick=()=>{
+  const person=selected,choice=specialtyItems.find(item=>item.label==='Motor');
+  if(!person||person.dept!=='politie'||!registrationSpecialty||!choice){
+    notice('MOTARD aanpassen is niet beschikbaar voor dit dossier of deze bevoegdheid.',true);
+    return;
+  }
+  $('dossierMaintenance').hidden=false;
+  $('dossierMaintenance').open=true;
+  $('specialtyAdmin').hidden=false;
+  $('specialtyAdmin').open=true;
+  syncDossierMaintenance();
+  $('specialtyLabel').value='Motor';
+  $('specialtyLabel').dispatchEvent(new Event('change'));
+  $('specialtyEdit').hidden=false;
+  $('specialtyReason').value='';
+  $('specialtyEdit').scrollIntoView({behavior:'smooth',block:'center'});
+  $('specialtyReason').focus({preventScroll:true});
+};
 function specialtySelectedValue(){
   const row=specialtyItems.find(x=>x.label===$('specialtyLabel').value);
   return row?.value||'Niet ingevuld';
@@ -5597,6 +5620,8 @@ async function loadSpecialtyState(p){
   registrationModuleStates.specialty='bevoegdheden laden…';
   const same=()=>selected&&selected.dept+':'+selected.discordId===key&&!$('panel').hidden;
   const root=$('specialtyGrid');root.replaceChildren();
+  $('sheetMotardEdit').hidden=true;
+  $('sheetMotardFeedback').hidden=true;
   $('specialtyEdit').hidden=true;
   $('specialtyRoleEditorLink').hidden=true;
   $('specialtyAudit').replaceChildren();
@@ -5609,6 +5634,13 @@ async function loadSpecialtyState(p){
       encodeURIComponent(p.discordId)+'/specializations');
     if(!same())return;
     specialtyRevision=data.revision;specialtyItems=data.items||[];
+    const hasMotard=p.dept==='politie'&&specialtyItems.some(item=>item.label==='Motor');
+    $('sheetMotardEdit').hidden=!(hasMotard&&data.canEdit===true);
+    if(p.dept==='politie'&&!data.canEdit&&hasMotard){
+      $('sheetMotardFeedback').textContent=
+        'MOTARD aanpassen vereist een geverifieerde bevoegdheid van Officierenkader of Korpsleiding.';
+      $('sheetMotardFeedback').hidden=false;
+    }
     let restrictionData;
     try{
       restrictionData=await request('/api/personnel/'+encodeURIComponent(p.dept)+'/'+
@@ -5720,6 +5752,11 @@ async function loadSpecialtyState(p){
     registrationModuleStates.specialty='ophalen mislukt';
     refreshPersonnelRegistrationOptions();
     $('specialtyStatus').textContent='Specialisatieregister niet beschikbaar: '+e.message;
+    if(p.dept==='politie'){
+      $('sheetMotardFeedback').textContent=
+        'MOTARD kan hier niet worden aangepast: '+e.message;
+      $('sheetMotardFeedback').hidden=false;
+    }
     $('unifiedSpecialtyState').textContent='Beheer niet beschikbaar: '+e.message;
     const statuses=BPDPersonnelVisuals.specialtyStatuses(p.specialties);
     for(const x of statuses){

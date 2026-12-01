@@ -142,3 +142,19 @@ test('Vast roepnummer verleent interventie, radio en SIV/WPR zonder extra opleid
  for(const label of ['INTERVENTIEDIENST','Radio BM','SIV/WPR'])
   assert.equal(approved[label]?.value,'Ja');
 });
+
+test('Police dossier offers MOTARD status editor directly while preserving server authorization and audit',()=>{
+ const html=readFileSync(new URL('../public/personeelsbeheer.html',import.meta.url),'utf8');
+ assert.match(html,/id="sheetMotardEdit"/);
+ assert.match(html,/id="sheetMotardFeedback"/);
+ assert.match(html,/\$\('sheetMotardEdit'\)\.hidden=!\(hasMotard&&data\.canEdit===true\)/);
+ assert.match(html,/\$\('specialtyLabel'\)\.value='Motor'/);
+ assert.match(html,/\$\('specialtyEdit'\)\.scrollIntoView/);
+ assert.match(html,/selected\?\.dept==='politie'&&x\.label==='Motor'/);
+ assert.match(html,/item\.label==='Motor'\?'MOTARD'/);
+ assert.match(html,/\/specializations',[\s\S]*method:'POST'/);
+ const api=readFileSync(new URL('../src/specialization-routes.js',import.meta.url),'utf8');
+ assert.match(api,/!specialtyWritesEnabled\(process\.env\)/);
+ assert.match(api,/!canChangeSpecialty\(req\.bpd,staff\)/);
+ assert.match(api,/action:'specialization_changed'/);
+});
