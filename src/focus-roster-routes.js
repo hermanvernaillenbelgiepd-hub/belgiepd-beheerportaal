@@ -107,7 +107,7 @@ export function installFocusRosterRoutes(app,{
   const fail=(status,error)=>res.status(status).json({error});
   if(req.method!=='GET'){res.set('Allow','GET');return fail(405,'Alleen GET toegestaan');}
   if(!isHttps(req))return fail(403,'HTTPS vereist');
-  if(req.get('Origin')||req.get('Sec-Fetch-Mode'))return fail(403,'Geen browser-toegang');
+  if(req.get('Origin')||req.get('Sec-Fetch-Site'))return fail(403,'Geen browser-toegang');
   if(!ready(env))return fail(503,'FOCUS-koppeling nog niet beschikbaar');
   const supplied=req.get('X-FOCUS-Key');
   if(!validKey(supplied))return fail(401,'Ongeldige sleutel');
