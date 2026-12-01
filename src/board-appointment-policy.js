@@ -10,10 +10,7 @@ const STATUS=new Set(['pending','approved','rejected','revoked']);
 export function boardEnabled(env){return env.BPD_ENABLE_BOARD_APPOINTMENTS==='true'}
 export function boardWritesEnabled(env){return boardEnabled(env)&&env.BPD_ENABLE_BOARD_APPOINTMENT_WRITES==='true'}
 export function validBoardId(value){return typeof value==='string'&&DISCORD.test(value)}
-export function isTechnicalBoardApprover(actor){
- return actor?.role==='beheerder'&&validBoardId(actor?.discordId)&&
-   actor?.uid==='discord:'+actor.discordId;
-}
+export function isTechnicalBoardApprover(actor){return actor?.role==='beheerder'&&validBoardId(actor?.discordId)}
 // Corps leadership may independently decide an OTHER member's Board
 // nomination only with an approved, server-verified operational Police scope.
 // A title, callsign, Board label or unverified guild role alone is insufficient.
