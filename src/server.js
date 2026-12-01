@@ -29,6 +29,7 @@ import {basicObservationJsonParser} from './basic-observation-json.js';
 import {scheduleBasicObservationAutoArchive} from './basic-observation-auto-archive.js';
 import {installTechnicalCenterRoutes,mayOpenTechnicalCenter} from './technical-center-config.js';
 import {installTechnicalIntegrationStatusRoutes} from './technical-integration-status.js';
+import {installFocusRosterRoutes} from './focus-roster-routes.js';
 import {installOwnDutyTimesRoutes} from './bpd-own-duty-times.js';
 import {installScopedDutyTimesRoutes} from './bpd-duty-service-scope.js';
 import {installScopedPlayerActivityRoutes} from './bpd-player-activity-scope.js';
@@ -799,8 +800,12 @@ async function getSnapshot(options={}){
  snapshotInFlight.set(key,pending);
  return pending;
 }
-async function buildSnapshot({forceRefresh=false,includeArchived=false}={}){
-  const base=await getSourceSnapshot(forceRefresh);
+async function buildSnapshot({forceRefresh=false,includeArchived=false,focusReadOnly=false}={}){
+  // FOCUS never initiates a legacy migration or serves a Sheets fallback.
+  const primary=focusReadOnly?await readPrimaryPersonnelSource(getFirestore()):null;
+  if(focusReadOnly&&!primary)throw Error('FOCUS: geen gevalideerde Firestore-personeelsbasis');
+  const base=focusReadOnly?{data:primary.rows,fetchedAt:primary.fetchedAt,
+    source:'firestore-primary',stale:false}:await getSourceSnapshot(forceRefresh);
   const on=personnelDataEnabled(process.env);
   const [created,edits,specialties,rosterConfigs,identityAliases,policeSeries,identityNames]=await Promise.all([
     on?getFirestore().collection(CREATED_PERSONNEL_COLLECTION).limit(500).get():null,
@@ -910,6 +915,9 @@ async function buildSnapshot({forceRefresh=false,includeArchived=false}={}){
       }
     }catch(e){console.warn('CHECKING-roosterweergave niet beschikbaar:',e?.code||'gegevenscontrole')}
   }
+  if(focusReadOnly&&(!on||process.env.BPD_PERSONNEL_OVERRIDES_ACTIVE!=='true'||
+    !specialties||!verifiedRosterApplied))
+    throw Error('FOCUS: volledige personeels- en specialisatiebron niet beschikbaar');
   return {...base,data:visible};
 }
 app.get('/api/client-config',(_req,res)=>{
@@ -1212,6 +1220,7 @@ installLeaveRoutes(app,{requireUser,requireDossierUser,getSnapshot,accessList});
 installUserRoutes(app,{requireUser,accessList,getSnapshot});
 installTechnicalCenterRoutes(app,{requireUser});
 installTechnicalIntegrationStatusRoutes(app,{requireUser});
+installFocusRosterRoutes(app,{getSnapshot:()=>buildSnapshot({focusReadOnly:true})});
 installOwnDutyTimesRoutes(app,{requireUser});
 installScopedDutyTimesRoutes(app,{requireUser:requireDossierUser,getSnapshot});
 installScopedPlayerActivityRoutes(app,{requireUser:requireDossierUser,getSnapshot});

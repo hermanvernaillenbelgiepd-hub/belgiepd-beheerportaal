@@ -8,6 +8,7 @@ import {activityTelemetryEnabled} from './activity-telemetry-routes.js';
 import {ACTIVITY_INGEST_EVENTS,previousCompleteMonth} from './activity-ping-policy.js';
 import {mayOpenTechnicalCenter,mayEditTechnicalSettings} from './technical-center-config.js';
 import {inspectDutySchema} from './bpd-duty-schema.js';
+import {focusIntegrationStatus} from './focus-roster-routes.js';
 
 const item=(id,title,state,detail,lastReceivedAt=null)=>({id,title,state,detail,lastReceivedAt});
 const iso=value=>{
@@ -87,6 +88,7 @@ export function integrationsSummary(actor,env,checks,now=Date.now()){
       'De afzonderlijke Discord-leden-API is niet ingesteld.'),
   measurement('hours','FiveM-speeluren · vast roepnummer',hours,checks.hours,now,7*86400000),
   activityItem,
+  focusIntegrationStatus(env,now),
   item('firebase','Firebase / Firestore',checks.firebase.status==='fulfilled'?'connected':'error',
     checks.firebase.status==='fulfilled'?'Databaseantwoord ontvangen bij deze controle.':
       'De databasecontrole is mislukt.')
