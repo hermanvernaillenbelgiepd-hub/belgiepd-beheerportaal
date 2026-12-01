@@ -73,6 +73,8 @@ test('MOTARD instructor roster remains read-only and training results are separa
  const page=readFileSync(new URL('../public/opleidingscentrum.html',import.meta.url),'utf8');
  assert.match(route,/app.get\('\/api\/training-specialty\/motard\/roster',requireUser/);
  assert.match(route,/canViewMotorInstructorRoster\(actor,roleIds\)/);
+ assert.match(route,/now-data\.verifiedAt<=60000/);
+ assert.doesNotMatch(route,/now-data\.verifiedAt<24\*3600000/);
  assert.match(route,/getBelgiumPdDisplayRoles\(\)/);
  assert.match(route,/motorInstructorRosterFromRoles\(personnel.data,roles\)/);
  assert.match(route,/qualificationsChanged:false,discordRolesChanged:false/);
