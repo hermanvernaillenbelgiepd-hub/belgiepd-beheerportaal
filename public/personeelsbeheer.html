@@ -2079,7 +2079,7 @@ function setupDossierTabs(){
     </section>
     <section class="landscape-cell" data-sheet-tile="specialisaties">
       <h3 class="dossier-specialties-titlebar"><span class="dossier-specialties-title">Specialisaties</span>
-        <button id="sheetMotardEdit" class="alt" type="button" hidden>🏍 MOTARD-status aanpassen</button>
+        <button id="sheetMotardEdit" class="alt" type="button" hidden>STATUS aanpassen</button>
       </h3>
       <p id="sheetMotardFeedback" class="subtle" role="status" hidden></p>
       <div id="sheetSpecialties" class="sheet-specialties">Specialisaties laden…</div>
@@ -5635,7 +5635,7 @@ async function loadSpecialtyState(p){
     if(!same())return;
     specialtyRevision=data.revision;specialtyItems=data.items||[];
     const hasMotard=p.dept==='politie'&&specialtyItems.some(item=>item.label==='Motor');
-    $('sheetMotardEdit').hidden=!(hasMotard&&data.canEdit===true);
+    $('sheetMotardEdit').hidden=!(hasMotard&&data.canShowPoliceStatusEditButton===true);
     if(p.dept==='politie'&&!data.canEdit&&hasMotard){
       $('sheetMotardFeedback').textContent=
         'MOTARD aanpassen vereist een geverifieerde bevoegdheid van Officierenkader of Korpsleiding.';
