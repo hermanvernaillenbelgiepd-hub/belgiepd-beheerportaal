@@ -4,6 +4,7 @@ import {verifiedBoardCorpsDossierAdmin} from './board-corps-dossier-policy.js';
 import {VERIFIED_CORPS_SESSION_MS} from './verified-police-cadre.js';
 export const DOSSIER_GRANT_COLLECTION='bpd_dossier_delegations';
 export const DOSSIER_GRANT_AUDIT='bpd_dossier_delegations_audit';
+export const DOSSIER_GRANT_REQUESTS='bpd_dossier_delegation_requests';
 export const DOSSIER_DEPTS=Object.freeze(['politie','ambulance','brandweer','depannage']);
 const ID=/^\d{15,22}$/;
 const BOARD_ROLE='1309532438082355251';
