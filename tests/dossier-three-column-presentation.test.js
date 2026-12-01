@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 const file=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 test('referenced three-column stylesheet exists and is loaded after older dossier CSS',()=>{
  const html=file('public/personeelsbeheer.html'),css=file('public/dossier-three-column.css');
- const ref='/dossier-three-column.css?v=20261123-restored';
+ const ref='/dossier-three-column.css?v=20261201-specialties';
  assert.ok(html.includes(ref));
  assert.ok(html.indexOf('/bpd-dossier-shared.css')<html.indexOf(ref));
  assert.ok(html.indexOf('/dossier-identity-polish.css')<html.indexOf(ref));
@@ -54,4 +54,19 @@ test('no new mutating API, no direct dossier record changes',()=>{
  assert.match(html,/registerActivityPingQuick/);
  assert.match(html,/registerImportantNoteQuick/);
  assert.match(html,/id="registrationSubmit"/);
+});
+
+test('Police specializations header never collapses into a narrow letter-by-letter column',()=>{
+ const html=file('public/personeelsbeheer.html');
+ const css=file('public/dossier-three-column.css');
+ assert.match(html,/<h3 class="dossier-specialties-titlebar"><span class="dossier-specialties-title">Specialisaties<\/span>/);
+ assert.match(html,/id="sheetMotardEdit"/);
+ assert.match(css,/\.dossier-header-specialties>\.landscape-cell\{\s*display:flex!important;/);
+ assert.doesNotMatch(css,/grid-template-columns:minmax\(125px,160px\) minmax\(0,1fr\)/);
+ assert.match(css,/\.dossier-specialties-title\{[\s\S]*?white-space:nowrap;/);
+ assert.match(css,/\.dossier-header-specialties>\.landscape-cell>h3\{[\s\S]*?flex-wrap:wrap;/);
+ assert.match(css,/\.dossier-header-specialties> \.landscape-cell>h3 button\{[\s\S]*?max-width:100%!important;/);
+ assert.match(css,/\.dossier-header-specialties \.sheet-specialties\{[\s\S]*?flex-wrap:wrap!important;/);
+ assert.ok(file('public/dossier-tile-collapse.js').includes("sync();h.append(btn)"),
+   'Inklappen stays attached to the full-width header');
 });
