@@ -10,7 +10,7 @@ const candidateId='111111111111111111',leaderId='222222222222222222',
 const candidate={uid:'discord:'+candidateId,discordId:candidateId,role:'basiskader',
  departments:['politie'],departmentRoles:{politie:'basiskader'}};
 const leader={uid:'discord:'+leaderId,discordId:leaderId,role:'korpsleiding',
- departments:['politie'],departmentRoles:{politie:'korpsleiding'}};
+ departments:['politie'],departmentRoles:{politie:'korpsleiding'},discordPoliceRank:'korpsleiding'};
 const other={uid:'discord:'+otherId,discordId:otherId,role:'basiskader',
  departments:['politie'],departmentRoles:{politie:'basiskader'}};
 
