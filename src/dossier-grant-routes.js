@@ -2,7 +2,7 @@ import {getFirestore,FieldValue} from 'firebase-admin/firestore';
 import {USER_COLLECTION,approvedManagedEntry} from './user-access.js';
 import {activeBoardAppointment} from './board-appointment-policy.js';
 import {
-  DOSSIER_GRANT_COLLECTION,DOSSIER_GRANT_AUDIT,DOSSIER_DEPTS,
+  DOSSIER_GRANT_COLLECTION,DOSSIER_GRANT_AUDIT,DOSSIER_GRANT_REQUESTS,DOSSIER_DEPTS,
   dossierGrantScope,dossierGrantIsAdmin,dossierGrantPayload,
   dossierGrantReason,dossierGrantKey,verifyBoardDiscordRole
 } from './dossier-grants.js';
@@ -39,6 +39,9 @@ export function installDossierGrantRoutes(app,{requireUser,accessList,db=()=>get
     try{
       const ctx=await context(req.bpd);
       return res.json({canManageDepartments:ctx.canManage,canManage:ctx.canManage.length>0,
+        canRequestOwn:req.bpd.uid==='discord:'+req.bpd.discordId,
+        actorDiscordId:req.bpd.discordId,
+        ownDepartments:DOSSIER_DEPTS.filter(dept=>req.bpd.departments?.includes(dept)),
         canAssignTester:ctx.technical||ctx.board,testEnvironment:process.env.FIREBASE_PROJECT_ID==='belgiepd-test'});
     }catch(e){return respond(res,e)}
   });
@@ -61,6 +64,112 @@ export function installDossierGrantRoutes(app,{requireUser,accessList,db=()=>get
       return res.json({grants:visible});
     }catch(e){return respond(res,e)}
   });
+  // Submitting a request never creates a delegation. All rights remain
+  // unchanged until an independent, authorized approver commits the decision.
+  app.get('/api/dossier-grants/requests',requireUser,async(req,res)=>{
+    try{
+      const ctx=await context(req.bpd),selfId=req.bpd.discordId;
+      if(req.bpd.uid!=='discord:'+selfId)return res.status(403).json({error:'Discord-aanmelding vereist'});
+      const snap=await db().collection(DOSSIER_GRANT_REQUESTS).limit(201).get();
+      if(snap.size>200)return res.status(503).json({error:'Meer dan 200 aanvragen: paginering vereist'});
+      const requests=snap.docs.map(d=>d.data()).filter(item=>
+        idOk(item.discordId)&&DOSSIER_DEPTS.includes(item.dept)&&
+        (item.discordId===selfId||permitted(ctx,item.dept)))
+        .map(item=>({
+          discordId:item.discordId,dept:item.dept,level:item.level,status:item.status,
+          reason:item.reason,requestedBy:item.requestedBy,
+          decidedBy:item.decidedBy||null,decisionReason:item.decisionReason||null,
+          canDecide:item.status==='pending'&&item.discordId!==selfId&&permitted(ctx,item.dept)
+        }));
+      return res.json({requests,actorDiscordId:selfId});
+    }catch(e){return respond(res,e)}
+  });
+
+  app.post('/api/dossier-grants/requests',requireUser,async(req,res)=>{
+    const actor=req.bpd,id=actor?.discordId;
+    if(!idOk(id)||actor.uid!=='discord:'+id)
+      return res.status(403).json({error:'Een geverifieerde Discord-aanmelding is vereist'});
+    let payload;
+    try{payload=dossierGrantPayload({...req.body,discordId:id})}
+    catch(e){return res.status(400).json({error:e.message})}
+    if(Object.keys(req.body||{}).some(key=>!['dept','level','reason'].includes(key)))
+      return res.status(400).json({error:'Ongeldige aanvraagvelden'});
+    if(!actor.departments?.includes(payload.dept))
+      return res.status(403).json({error:'Vraag dossiermachtiging aan binnen je eigen hulpdienst'});
+    try{
+      const store=db(),ref=store.collection(DOSSIER_GRANT_REQUESTS).doc(
+        dossierGrantKey(payload.dept,id));
+      await store.runTransaction(async tx=>{
+        const [account,prior]=await Promise.all([
+          tx.get(store.collection(USER_COLLECTION).doc(id)),tx.get(ref)]);
+        const approved=approvedManagedEntry(account.data(),id);
+        if(!approved||!approved.departments.includes(payload.dept))
+          throw err(403,'Je moet een goedgekeurd personeelsaccount voor deze hulpdienst hebben');
+        if(prior.exists&&prior.get('status')==='pending')
+          throw err(409,'Er loopt al een aanvraag voor deze hulpdienst');
+        tx.set(ref,{dept:payload.dept,discordId:id,level:payload.level,
+          status:'pending',reason:payload.reason,requestedBy:actor.uid,
+          requestedAt:FieldValue.serverTimestamp(),
+          decidedBy:null,decisionReason:null});
+        tx.create(ref.collection('audit').doc(),{action:'self_requested',
+          actorUid:actor.uid,dept:payload.dept,level:payload.level,
+          reason:payload.reason,at:FieldValue.serverTimestamp()});
+      });
+      return res.status(201).json({submitted:true,status:'pending',rightsChanged:false});
+    }catch(e){return respond(res,e)}
+  });
+
+  app.post('/api/dossier-grants/requests/:dept/:discordId/decision',
+    requireUser,requireManager,async(req,res)=>{
+    const {dept,discordId}=req.params;
+    if(!DOSSIER_DEPTS.includes(dept)||!idOk(discordId))
+      return res.status(400).json({error:'Ongeldige dossiermachtigingsaanvraag'});
+    if(discordId===req.bpd.discordId||req.bpd.uid==='discord:'+discordId)
+      return res.status(403).json({error:'Eigen dossierrechten kunnen niet worden goedgekeurd'});
+    if(!permitted(req.dossierGrantContext,dept))
+      return res.status(403).json({error:'Geen beslissingstoegang tot deze hulpdienst'});
+    if(!['approved','rejected'].includes(req.body?.decision)||
+      Object.keys(req.body||{}).some(k=>!['decision','reason'].includes(k)))
+      return res.status(400).json({error:'Kies goedkeuren of weigeren'});
+    let reason;
+    try{reason=dossierGrantReason(req.body)}catch(e){return res.status(400).json({error:e.message})}
+    try{
+      const store=db(),request=store.collection(DOSSIER_GRANT_REQUESTS)
+        .doc(dossierGrantKey(dept,discordId));
+      const grant=store.collection(DOSSIER_GRANT_COLLECTION).doc(dossierGrantKey(dept,discordId));
+      await store.runTransaction(async tx=>{
+        const [pending,account,oldGrant]=await Promise.all([
+          tx.get(request),tx.get(store.collection(USER_COLLECTION).doc(discordId)),tx.get(grant)
+        ]);
+        if(!pending.exists||pending.get('status')!=='pending'||
+          pending.get('discordId')!==discordId||pending.get('dept')!==dept)
+          throw err(409,'Er is geen actuele aanvraag om te beoordelen');
+        if(pending.get('requestedBy')!=='discord:'+discordId)
+          throw err(409,'De aanvraag komt niet van de betrokken Discord-gebruiker');
+        if(req.body.decision==='approved'){
+          const approved=approvedManagedEntry(account.data(),discordId);
+          if(!approved||!approved.departments.includes(dept))
+            throw err(409,'De medewerker is niet meer goedgekeurd voor deze hulpdienst');
+          const level=pending.get('level');
+          if(!['read','manage','full'].includes(level))throw err(409,'Ongeldig aangevraagd niveau');
+          tx.set(grant,{dept,discordId,level,status:'active',
+            username:String(account.get('username')||'').slice(0,80),
+            grantedBy:req.bpd.uid,updatedAt:FieldValue.serverTimestamp()});
+          tx.create(store.collection(DOSSIER_GRANT_AUDIT).doc(),{
+            action:oldGrant.exists?'approved_update':'approved_grant',
+            dept,discordId,level,reason,requestedBy:pending.get('requestedBy'),
+            actorUid:req.bpd.uid,at:FieldValue.serverTimestamp()});
+        }
+        tx.update(request,{status:req.body.decision,decidedBy:req.bpd.uid,
+          decisionReason:reason,decidedAt:FieldValue.serverTimestamp()});
+        tx.create(request.collection('audit').doc(),{action:req.body.decision,
+          actorUid:req.bpd.uid,dept,discordId,reason,
+          previousStatus:'pending',at:FieldValue.serverTimestamp()});
+      });
+      return res.json({status:req.body.decision,rightsChanged:req.body.decision==='approved'});
+    }catch(e){return respond(res,e)}
+  });
+
   app.post('/api/dossier-grants',requireUser,requireManager,async(req,res)=>{
     let payload;
     try{payload=dossierGrantPayload(req.body)}catch(e){return res.status(400).json({error:e.message})}
