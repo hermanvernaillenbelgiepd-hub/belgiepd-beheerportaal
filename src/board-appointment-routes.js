@@ -68,7 +68,7 @@ export function installBoardAppointmentRoutes(app,{requireUser}){
           const item=serializeBoardAppointment(doc.id,doc.data());
           // Only the existing Board-approver scope can see who submitted a
           // nomination, never expose arbitrary proposer identities.
-          if(item&&isTechnicalBoardApprover(req.bpd))
+          if(item&&(isTechnicalBoardApprover(req.bpd)||isVerifiedCorpsBoardApprover(req.bpd)))
             item.requestedBySelf=doc.get('requestedByUid')===req.bpd.uid;
           return item;
         }).filter(Boolean);
