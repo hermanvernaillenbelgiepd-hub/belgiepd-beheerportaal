@@ -54,7 +54,7 @@ test('Guild removal is logged, does not remove manually granted portal records',
 test('Manual grant and manual override audit routes stay untouched',()=>{
  const manual=readFileSync(new URL('../src/manual-role-routes.js',import.meta.url),'utf8');
  const overrides=readFileSync(new URL('../src/role-routes.js',import.meta.url),'utf8');
- assert.match(manual,/tx\.create\(ref\.collection\('audit'\)\.doc\(\),\{action:'requested'/);
+ assert.match(manual,/tx\.create\(ref\.collection\('audit'\)\.doc\(\),\{action:own\?'self_requested':'requested'/);
  assert.match(manual,/action:'manual_role_recovery'/);
  assert.match(manual,/action:'manual_citizen_council_revoked'/);
  assert.match(overrides,/bpd_permission_audit/);

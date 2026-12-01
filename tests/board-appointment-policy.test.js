@@ -5,7 +5,7 @@ import {Script} from 'node:vm';
 import {
   BOARD_COLLECTION,BOARD_PERMISSIONS,boardEnabled,boardWritesEnabled,
   isTechnicalBoardApprover,boardDecisionMethod,hasBoardPermission,activeBoardAppointment,
-  mayNominateForBoard,mayDecideBoard,validateBoardNomination,
+  mayNominateForBoard,mayDecideBoard,isVerifiedCorpsBoardApprover,validateBoardNomination,
   validateBoardDecision,validateBoardRevocation,serializeBoardAppointment
 } from '../src/board-appointment-policy.js';
 import {approvedManagedEntry,validUserGrant} from '../src/user-access.js';
@@ -179,4 +179,20 @@ test('User management Board UI has separate nomination and decision controls',()
   // The page uses a real ES module; vm.Script cannot parse static imports.
   // Strip only the import declaration for this legacy syntax probe.
   assert.doesNotThrow(()=>new Script(match[1].replace(/^import [^\n]*\n/gm,'')));
+});
+
+test('Verified Police Korpsleiding 900 can independently approve others, but never itself',()=>{
+ const corps={...leader,discordPoliceRank:'korpsleiding'};
+ assert.equal(isVerifiedCorpsBoardApprover(corps),true);
+ assert.equal(mayDecideBoard(corps,target,pending),true);
+ assert.equal(boardDecisionMethod(corps,target,pending),'verified_corps_independent');
+ assert.equal(mayDecideBoard(corps,corps.discordId,pending),false);
+ const ownNomination={status:'pending',requestedByUid:corps.uid,
+   requestedByDiscordId:corps.discordId,requestedPermissions:[]};
+ assert.equal(mayDecideBoard(corps,target,ownNomination),false);
+ assert.equal(mayDecideBoard({...corps,discordPoliceRank:null},target,pending),false);
+ assert.equal(mayDecideBoard({...corps,role:'officierenkader'},target,pending),false);
+ assert.equal(mayDecideBoard({...corps,departmentRoles:{politie:'middenkader'}},target,pending),false);
+ assert.equal(mayDecideBoard({...corps,uid:'discord:'+target},target,pending),false);
+ assert.equal(mayDecideBoard({...corps,manualCorpsApproved:true,discordPoliceRank:null},target,pending),true);
 });

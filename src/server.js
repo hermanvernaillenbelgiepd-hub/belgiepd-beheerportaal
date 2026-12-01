@@ -621,7 +621,10 @@ async function requireUser(req,res,next){
       /^\/api\/personnel\/politie\/\d{15,22}\/rank-change$/.test(req.path)||
       req.path.startsWith('/api/police-promotions/')||
       req.path.startsWith('/api/personnel-lifecycle/')||
-      req.path.startsWith('/api/service-applications/');
+      req.path.startsWith('/api/service-applications/')||
+      req.path.startsWith('/api/board/')||
+      (req.path==='/api/dossier-grants/requests'||
+       req.path.startsWith('/api/dossier-grants/requests/'));
     const policeScoped=departmentRoles.politie;
     // An approved Police service role is the scope. The independent guild
     // proof is refreshed even for a Board/technical dual appointment whose

@@ -11,6 +11,16 @@ export function boardEnabled(env){return env.BPD_ENABLE_BOARD_APPOINTMENTS==='tr
 export function boardWritesEnabled(env){return boardEnabled(env)&&env.BPD_ENABLE_BOARD_APPOINTMENT_WRITES==='true'}
 export function validBoardId(value){return typeof value==='string'&&DISCORD.test(value)}
 export function isTechnicalBoardApprover(actor){return actor?.role==='beheerder'&&validBoardId(actor?.discordId)}
+// Corps leadership may independently decide an OTHER member's Board
+// nomination only with an approved, server-verified operational Police scope.
+// A title, callsign, Board label or unverified guild role alone is insufficient.
+export function isVerifiedCorpsBoardApprover(actor){
+ return validBoardId(actor?.discordId)&&actor?.uid==='discord:'+actor.discordId&&
+  actor?.portalTechnicalMode!==true&&actor.role==='korpsleiding'&&
+  actor.departments?.includes('politie')&&
+  roleForDepartment(actor,'politie')==='korpsleiding'&&
+  (actor.discordPoliceRank==='korpsleiding'||actor.manualCorpsApproved===true);
+}
 export function activeBoardAppointment(data){
   return data?.status==='approved'&&Array.isArray(data.permissions)&&
     data.permissions.every(p=>BOARD_PERMISSIONS.includes(p))&&
@@ -31,12 +41,13 @@ export function mayNominateForBoard(actor,ownAppointment){
 // it submitted for somebody ELSE. This never permits self-appointment, and
 // ordinary board approvers still require an independent nominator.
 export function boardDecisionMethod(actor,targetId,nomination){
-  if(!isTechnicalBoardApprover(actor)||!validBoardId(targetId)||
+  if(!(isTechnicalBoardApprover(actor)||isVerifiedCorpsBoardApprover(actor))||
+     !validBoardId(targetId)||
      actor?.discordId===targetId||actor?.uid==='discord:'+targetId||
      !nomination||nomination.status!=='pending')return null;
   const sameNominator=actor.uid===nomination.requestedByUid||
     actor.discordId===nomination.requestedByDiscordId;
-  if(!sameNominator)return 'independent';
+  if(!sameNominator)return isVerifiedCorpsBoardApprover(actor)?'verified_corps_independent':'independent';
   return isVerifiedTechnicalRoleApprover(actor)?
     'verified_technical_single_approver':null;
 }

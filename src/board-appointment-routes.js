@@ -4,7 +4,8 @@ import {isVerifiedTechnicalRoleApprover} from './manual-role-decision-policy.js'
 import {verifyBoardDiscordRole} from './dossier-grants.js';
 import {
   BOARD_COLLECTION,boardEnabled,boardWritesEnabled,validBoardId,isTechnicalBoardApprover,
-  mayNominateForBoard,mayDecideBoard,boardDecisionMethod,hasBoardPermission,validateBoardNomination,
+  mayNominateForBoard,mayDecideBoard,boardDecisionMethod,hasBoardPermission,
+  isVerifiedCorpsBoardApprover,validateBoardNomination,
   validateBoardDecision,validateBoardRevocation,serializeBoardAppointment
 } from './board-appointment-policy.js';
 
@@ -50,7 +51,10 @@ export function installBoardAppointmentRoutes(app,{requireUser}){
         ?(await collection().doc(req.bpd.discordId).get()).data():null;
       const manager=mayNominateForBoard(req.bpd,own);
       const reader=hasBoardPermission(own,'board_registry_read');
-      if(!manager&&!reader)return denied(res,403,'Geen bevoegdheid voor het bestuursregister');
+      const actorId=req.bpd.discordId;
+      const selfApplicant=validBoardId(actorId)&&req.bpd.uid==='discord:'+actorId;
+      if(!manager&&!reader&&!selfApplicant)
+        return denied(res,403,'Geen bevoegdheid voor het bestuursregister');
       const snap=await collection().limit(101).get();
       if(snap.size>100)return denied(res,503,'Te veel bestuursregistraties voor dit overzicht');
       // Leadership sees only its own nominations; explicitly approved board
@@ -58,17 +62,19 @@ export function installBoardAppointmentRoutes(app,{requireUser}){
       const records=snap.docs.filter(doc=>
         isTechnicalBoardApprover(req.bpd)||
         (reader&&doc.get('status')==='approved')||
-        (manager&&doc.get('requestedByUid')===req.bpd.uid))
+        (manager&&doc.get('requestedByUid')===req.bpd.uid)||
+        (selfApplicant&&doc.id===actorId))
         .map(doc=>{
           const item=serializeBoardAppointment(doc.id,doc.data());
           // Only the existing Board-approver scope can see who submitted a
           // nomination, never expose arbitrary proposer identities.
-          if(item&&isTechnicalBoardApprover(req.bpd))
+          if(item&&(isTechnicalBoardApprover(req.bpd)||isVerifiedCorpsBoardApprover(req.bpd)))
             item.requestedBySelf=doc.get('requestedByUid')===req.bpd.uid;
           return item;
         }).filter(Boolean);
-      return res.json({appointments:records,canNominate:manager,
-        canDecide:isTechnicalBoardApprover(req.bpd),
+      return res.json({appointments:records,canNominate:manager||selfApplicant,
+        canNominateOthers:manager,actorDiscordId:actorId,
+        canDecide:isTechnicalBoardApprover(req.bpd)||isVerifiedCorpsBoardApprover(req.bpd),
         canSoloDecide:isVerifiedTechnicalRoleApprover(req.bpd)});
     }catch(e){return fail(res,e)}
   });
@@ -82,11 +88,10 @@ export function installBoardAppointmentRoutes(app,{requireUser}){
       const db=getFirestore(),ref=collection().doc(payload.discordId);
       const own=req.bpd.discordId&&validBoardId(req.bpd.discordId)
         ?(await collection().doc(req.bpd.discordId).get()).data():null;
-      if(!mayNominateForBoard(req.bpd,own))
-        return denied(res,403,'Bestuursvoordrachten vereisen korpsleiding of afzonderlijke voordrachtmachtiging');
-      if(req.bpd.discordId===payload.discordId||
-         req.bpd.uid==='discord:'+payload.discordId)
-        return denied(res,403,'Je kunt jezelf niet voordragen');
+      const selfNomination=req.bpd.discordId===payload.discordId&&
+        req.bpd.uid==='discord:'+payload.discordId;
+      if(!selfNomination&&!mayNominateForBoard(req.bpd,own))
+        return denied(res,403,'Voordrachten voor anderen vereisen geverifieerde Korpsleiding of een machtiging');
       await db.runTransaction(async tx=>{
         const [candidate,previous]=await Promise.all([
           tx.get(db.collection(USER_COLLECTION).doc(payload.discordId)),tx.get(ref)]);
@@ -95,12 +100,13 @@ export function installBoardAppointmentRoutes(app,{requireUser}){
         if(previous.exists&&['pending','approved'].includes(previous.get('status')))
           throw fault(409,'Voor dit account bestaat al een open of actieve bestuursaanstelling');
         const data={discordId:payload.discordId,username:String(candidate.get('username')||'').slice(0,80),
-          status:'pending',title:'Bestuur',requestedPermissions:payload.permissions,
+          status:'pending',title:'Bestuur',selfRequested:selfNomination,
+          requestedPermissions:payload.permissions,
           permissions:[],nominationReason:payload.reason,proposedAt:FieldValue.serverTimestamp(),
           requestedByUid:req.bpd.uid,requestedByDiscordId:req.bpd.discordId||null,
           decidedAt:null,revokedAt:null};
         tx.set(ref,data);
-        tx.create(ref.collection('audit').doc(),{action:'nominated',
+        tx.create(ref.collection('audit').doc(),{action:selfNomination?'self_nominated':'nominated',
           requestedPermissions:payload.permissions,reason:payload.reason,
           actorUid:req.bpd.uid,actorDiscordId:req.bpd.discordId||null,
           at:FieldValue.serverTimestamp()});
@@ -114,7 +120,8 @@ export function installBoardAppointmentRoutes(app,{requireUser}){
     let payload;
     try{payload=validateBoardDecision(req.body)}catch(e){return denied(res,400,e.message)}
     try{
-      if(!isTechnicalBoardApprover(req.bpd))return denied(res,403,'Alleen technisch beheer kan bestuursaanstellingen goedkeuren');
+      if(!isTechnicalBoardApprover(req.bpd)&&!isVerifiedCorpsBoardApprover(req.bpd))
+        return denied(res,403,'Bestuursaanstellingen vereisen onafhankelijk technisch beheer of geverifieerde Korpsleiding');
       const ref=collection().doc(req.params.discordId);
       await getFirestore().runTransaction(async tx=>{
         const [snap,member]=await Promise.all([

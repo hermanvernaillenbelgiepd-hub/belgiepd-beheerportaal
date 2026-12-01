@@ -33,7 +33,8 @@ import {occupiedPoliceCalls,policeCallNumber} from './callsign-utils.js';
 import {readPoliceCallOccupation} from './police-call-availability.js';
 import {activeCallPersonnel,inspectCallReservation,assignCallReservation} from './personnel-call-ownership.js';
 import {canChangePoliceGrade,allowedPoliceGradeChoices,
-  validatePoliceGradeChange,classifyPoliceGradeChange,policeOfficialRankLabel} from './personnel-rank-policy.js';
+  validatePoliceGradeChange,classifyPoliceGradeChange,policeOfficialRankLabel,
+  policeGradeAuthorizationIssue} from './personnel-rank-policy.js';
 
 const error=(res,status,message)=>res.status(status).json({error:message});
 const asTime=x=>x?.toDate?.().toISOString?.()||null;
@@ -697,7 +698,7 @@ export function installPersonnelEditorRoutes(app,{requireUser,requireDossierUser
           'MAIN: Discord-bot-token ontbreekt of is ongeldig in Render. Er is niets opgeslagen. Stel BPD_DISCORD_BOT_TOKEN veilig in bij de Render-omgevingsvariabelen of verifieer je eigen Discord-account opnieuw via Aanmelden met Discord.':
           unavailable?
           'De Discord-bot kon jouw rol momenteel niet controleren. Er is niets opgeslagen. Verifieer je eigen Discord-account opnieuw via Aanmelden met Discord of controleer de Discord-botverbinding.':
-          'Geen actueel geverifieerde Politie-kaderbevoegdheid. Controleer je eigen Officierenkader- of Korpsleidingrol en meld je zo nodig opnieuw aan met Discord.');
+          policeGradeAuthorizationIssue(req.bpd,subject));
       }
       if(!allowedPoliceGradeChoices(req.bpd).includes(proposal.newRank))
         throw userError(403,'Deze nieuwe rang valt buiten jouw kaderbevoegdheid');

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {canChangePoliceGrade,allowedPoliceGradeChoices,
   validatePoliceGradeChange,classifyPoliceGradeChange,policeCallGrade,
-  verifiedPoliceRankAuthority,policeOfficialRankLabel} from '../src/personnel-rank-policy.js';
+  verifiedPoliceRankAuthority,policeOfficialRankLabel,
+  policeGradeAuthorizationIssue} from '../src/personnel-rank-policy.js';
 import {mergePersonnelEdits} from '../src/personnel-editor-policy.js';
 import {verifiedPoliceRank} from '../src/portal-profile-mode.js';
 import {verifyGuildAuthorizationRoles} from '../src/discord-guild-authorization.js';
@@ -192,4 +193,18 @@ test('read-only number previews and real promotions use fresh independently veri
  assert.equal(allowedPoliceGradeChoices(actor).includes('Eerste Inspecteur'),true);
  assert.equal(canChangePoliceGrade({...actor,discordPoliceRank:null},sander),false);
  assert.equal(canChangePoliceGrade({...actor,departmentRoles:{politie:'basiskader'}},sander),false);
+});
+
+test('Verified Police 900 changes other personnel, never itself; diagnostics do not grant rights',()=>{
+ assert.equal(canChangePoliceGrade(corps,target('316','Aspirant Inspecteur')),true);
+ assert.equal(canChangePoliceGrade(corps,target('930','Aspirant Commissaris')),true);
+ assert.equal(canChangePoliceGrade(corps,{...target(),personId:actorId}),false);
+ const stale={...corps,discordPoliceRank:null,manualCorpsApproved:false};
+ assert.equal(canChangePoliceGrade(stale,target()),false);
+ assert.match(policeGradeAuthorizationIssue(stale,target()),/Discord-Korpsleidingrol/);
+ assert.equal(canChangePoliceGrade({...stale,manualCorpsApproved:true},target()),true,
+   'Only pre-approved and audited manual Corps recovery can satisfy the role check');
+ assert.match(policeGradeAuthorizationIssue(corps,{...target(),personId:actorId}),/eigen rang/);
+ assert.match(policeGradeAuthorizationIssue({...corps,dossierNativeDepartments:[]},target()),/dossier/);
+ assert.match(policeGradeAuthorizationIssue(corps,target('900','Hoofdcommissaris')),/roepnummer/);
 });
