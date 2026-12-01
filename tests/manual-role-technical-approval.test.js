@@ -52,6 +52,10 @@ test('Server uses the scope for the transaction, preserves Discord proof and aud
  assert.match(route,/canConfirmCitizenCouncil\(req\.bpd\)/);
  assert.match(route,/activeManualCitizenCouncil\(current\.data\(\),target\)/);
  assert.match(route,/manualRoleRecovery:\{dept,role:request\.role/);
+ assert.match(route,/selfRequested:own/);
+ assert.match(route,/if\(!own&&!access\.board/);
+ assert.match(route,/if\(own&&!approvedManagedEntry/);
+ assert.match(route,/requestedBy:req\.bpd\.uid/);
  assert.match(route,/citizenCouncilRecovery:\{dept:'burger',role:'basiskader'/);
  assert.match(route,/approvalMethod:scope\.technicalOverride\?/);
  assert.match(route,/tx\.create\(ref\.collection\('audit'\)\.doc\(\),\{action:decision/);
