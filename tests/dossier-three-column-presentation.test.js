@@ -55,3 +55,18 @@ test('no new mutating API, no direct dossier record changes',()=>{
  assert.match(html,/registerImportantNoteQuick/);
  assert.match(html,/id="registrationSubmit"/);
 });
+
+test('Police specializations header never collapses into a narrow letter-by-letter column',()=>{
+ const html=file('public/personeelsbeheer.html');
+ const css=file('public/dossier-three-column.css');
+ assert.match(html,/<h3 class="dossier-specialties-titlebar"><span class="dossier-specialties-title">Specialisaties<\/span>/);
+ assert.match(html,/id="sheetMotardEdit"/);
+ assert.match(css,/\.dossier-header-specialties>\.landscape-cell\{\s*display:flex!important;/);
+ assert.doesNotMatch(css,/grid-template-columns:minmax\(125px,160px\) minmax\(0,1fr\)/);
+ assert.match(css,/\.dossier-specialties-title\{[\s\S]*?white-space:nowrap;/);
+ assert.match(css,/\.dossier-header-specialties>\.landscape-cell>h3\{[\s\S]*?flex-wrap:wrap;/);
+ assert.match(css,/\.dossier-header-specialties> \.landscape-cell>h3 button\{[\s\S]*?max-width:100%!important;/);
+ assert.match(css,/\.dossier-header-specialties \.sheet-specialties\{[\s\S]*?flex-wrap:wrap!important;/);
+ assert.ok(file('public/dossier-tile-collapse.js').includes("sync();h.append(btn)"),
+   'Inklappen stays attached to the full-width header');
+});
