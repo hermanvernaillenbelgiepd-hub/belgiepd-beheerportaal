@@ -28,6 +28,15 @@ export function installDossierGrantRoutes(app,{requireUser,accessList,db=()=>get
       board:isBoard||activeBoardAppointment(boardData),technical:actor.role==='beheerder'};
   }
   const permitted=(context,dept)=>context.canManage.includes(dept);
+  // A self-request is decided only by a different, independently verified
+  // administrator. Existing direct grants retain their established policy.
+  const mayDecideSelfRequest=(actor,ctx,dept)=>Boolean(
+    permitted(ctx,dept)&&
+    (ctx.technical||ctx.board||
+     (dept==='politie'&&actor?.uid==='discord:'+actor.discordId&&
+      actor.role==='korpsleiding'&&actor.departmentRoles?.politie==='korpsleiding'&&
+      (actor.discordPoliceRank==='korpsleiding'||actor.manualCorpsApproved===true))));
+
   async function requireManager(req,res,next){
     try{
       req.dossierGrantContext=await context(req.bpd);
@@ -79,7 +88,8 @@ export function installDossierGrantRoutes(app,{requireUser,accessList,db=()=>get
           discordId:item.discordId,dept:item.dept,level:item.level,status:item.status,
           reason:item.reason,requestedBy:item.requestedBy,
           decidedBy:item.decidedBy||null,decisionReason:item.decisionReason||null,
-          canDecide:item.status==='pending'&&item.discordId!==selfId&&permitted(ctx,item.dept)
+          canDecide:item.status==='pending'&&item.discordId!==selfId&&
+            mayDecideSelfRequest(req.bpd,ctx,item.dept)
         }));
       return res.json({requests,actorDiscordId:selfId});
     }catch(e){return respond(res,e)}
@@ -126,8 +136,8 @@ export function installDossierGrantRoutes(app,{requireUser,accessList,db=()=>get
       return res.status(400).json({error:'Ongeldige dossiermachtigingsaanvraag'});
     if(discordId===req.bpd.discordId||req.bpd.uid==='discord:'+discordId)
       return res.status(403).json({error:'Eigen dossierrechten kunnen niet worden goedgekeurd'});
-    if(!permitted(req.dossierGrantContext,dept))
-      return res.status(403).json({error:'Geen beslissingstoegang tot deze hulpdienst'});
+    if(!mayDecideSelfRequest(req.bpd,req.dossierGrantContext,dept))
+      return res.status(403).json({error:'Een onafhankelijk geverifieerde Korpsleiding, Bestuur of technisch beheer is vereist'});
     if(!['approved','rejected'].includes(req.body?.decision)||
       Object.keys(req.body||{}).some(k=>!['decision','reason'].includes(k)))
       return res.status(400).json({error:'Kies goedkeuren of weigeren'});
