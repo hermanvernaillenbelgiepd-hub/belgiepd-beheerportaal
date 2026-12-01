@@ -82,6 +82,12 @@ test('Routes preserve existing personnel ranks and include audited grant/revoke 
  assert.ok(routes.includes('approvedManagedEntry'));
  assert.ok(routes.includes("store.collection(DOSSIER_GRANT_AUDIT).doc()"));
  assert.ok(routes.includes("app.post('/api/dossier-grants/:dept/:discordId/revoke'"));
+ assert.ok(routes.includes("app.post('/api/dossier-grants/requests',requireUser"));
+ assert.ok(routes.includes("app.post('/api/dossier-grants/requests/:dept/:discordId/decision'"));
+ assert.match(routes,/req\.bpd\.uid==='discord:'\+discordId/);
+ assert.match(routes,/if\(discordId===req\.bpd\.discordId\|\|req\.bpd\.uid==='discord:'\+discordId\)/);
+ assert.ok(ui.includes('id="dossierGrantSelfForm"'));
+ assert.ok(ui.includes('id="dossierGrantRequestRows"'));
  assert.ok(routes.includes("process.env.FIREBASE_PROJECT_ID!=='belgiepd-test'"));
  assert.ok(routes.includes("if(discordId===req.bpd.discordId)return res.status(403)"));
  assert.ok(ui.includes('id="dossierGrantSection"'));
