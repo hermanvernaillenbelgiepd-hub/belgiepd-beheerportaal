@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {Script,runInNewContext} from 'node:vm';
 import {readFileSync} from 'node:fs';
 import {SPECIALTY_LABELS,normalizePersonnel} from '../src/normalize.js';
-import {canChangeSpecialty,allowedSpecialty,specialtyReadEnabled,specialtyWritesEnabled,
+import {canChangeSpecialty,canShowPoliceStatusEditButton,allowedSpecialty,specialtyReadEnabled,specialtyWritesEnabled,
   validateSpecialtyChange,publicSpecializations,applySpecialtyOverlays,automaticPoliceSpecialties,initialFixedCallSpecialties}
   from '../src/specialization-policy.js';
 
@@ -147,7 +147,7 @@ test('Police dossier offers MOTARD status editor directly while preserving serve
  const html=readFileSync(new URL('../public/personeelsbeheer.html',import.meta.url),'utf8');
  assert.match(html,/id="sheetMotardEdit"/);
  assert.match(html,/id="sheetMotardFeedback"/);
- assert.match(html,/\$\('sheetMotardEdit'\)\.hidden=!\(hasMotard&&data\.canEdit===true\)/);
+ assert.match(html,/\$\('sheetMotardEdit'\)\.hidden=!\(hasMotard&&data\.canShowPoliceStatusEditButton===true\)/);
  assert.match(html,/\$\('specialtyLabel'\)\.value='Motor'/);
  assert.match(html,/\$\('specialtyEdit'\)\.scrollIntoView/);
  assert.match(html,/selected\?\.dept==='politie'&&x\.label==='Motor'/);
@@ -157,4 +157,27 @@ test('Police dossier offers MOTARD status editor directly while preserving serve
  assert.match(api,/!specialtyWritesEnabled\(process\.env\)/);
  assert.match(api,/!canChangeSpecialty\(req\.bpd,staff\)/);
  assert.match(api,/action:'specialization_changed'/);
+});
+
+test('STATUS aanpassen shortcut is visible only for Police Officierenkader and Korpsleiding',()=>{
+ const verified={...actor,uid:'discord:'+a,dossierNativeDepartments:['politie']};
+ assert.equal(canShowPoliceStatusEditButton(verified,subject),true);
+ assert.equal(canShowPoliceStatusEditButton({
+   ...verified,role:'korpsleiding',departmentRoles:{politie:'korpsleiding'}},subject),true);
+ assert.equal(canShowPoliceStatusEditButton({
+   ...verified,role:'middenkader',departmentRoles:{politie:'middenkader'}},subject),false);
+ assert.equal(canShowPoliceStatusEditButton({
+   ...verified,role:'beheerder',departmentRoles:{politie:'beheerder'}},subject),false);
+ assert.equal(canShowPoliceStatusEditButton({
+   ...verified,portalTechnicalMode:true,profileTechnicalAvailable:true,
+   role:'beheerder',departmentRoles:{politie:'beheerder'}},subject),false);
+ assert.equal(canShowPoliceStatusEditButton({...verified,uid:'discord:other'},subject),false);
+ assert.equal(canShowPoliceStatusEditButton({...verified,dossierNativeDepartments:[]},subject),false);
+ assert.equal(canShowPoliceStatusEditButton({...verified,discordId:b,uid:'discord:'+b},subject),false);
+ assert.equal(canShowPoliceStatusEditButton(verified,{...subject,dept:'ambulance'}),false);
+ const html=readFileSync(new URL('../public/personeelsbeheer.html',import.meta.url),'utf8');
+ assert.match(html,/>STATUS aanpassen<\/button>/);
+ assert.doesNotMatch(html,/>🏍 MOTARD-status aanpassen<\/button>/);
+ const route=readFileSync(new URL('../src/specialization-routes.js',import.meta.url),'utf8');
+ assert.match(route,/canShowPoliceStatusEditButton:editEnabled&&canShowPoliceStatusEditButton/);
 });

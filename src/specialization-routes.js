@@ -5,7 +5,7 @@ import {PERSONNEL_ACTIVITY_COLLECTION} from './personnel-activity.js';
 import {verifiedPoliceLrdSubject,LRD_SPECIALTY_LABEL} from './police-lrd-policy.js';
 import {canReadServiceDossier} from './service-dossier-access.js';
 import {PERSONNEL_SPECIALIZATIONS_COLLECTION,specialtyReadEnabled,
-  specialtyWritesEnabled,canChangeSpecialty,validateSpecialtyChange,
+  specialtyWritesEnabled,canChangeSpecialty,canShowPoliceStatusEditButton,validateSpecialtyChange,
   publicSpecializations,applyVerifiedSpecialtyRoleDisplay} from './specialization-policy.js';
 import {defaultSpecialtyRoleLinks,POLICE_PATCH_PRESET_VERSION} from './specialty-role-presets.js';
 import {verifiedRagoQualification,overlayVerifiedRagoItems} from './rago-qualification-display.js';
@@ -83,8 +83,11 @@ export function installSpecializationRoutes(app,{requireUser,getSnapshot}){
           label:LRD_SPECIALTY_LABEL,value:'Ja',source:'discord-bot',readOnly:true
         });
       }
-      return res.json({...state,canEdit:specialtyWritesEnabled(process.env)&&
-        req.bpd.dossierNativeDepartments?.includes(staff.dept)&&canChangeSpecialty(req.bpd,staff),
+      const editEnabled=specialtyWritesEnabled(process.env)&&
+        req.bpd.dossierNativeDepartments?.includes(staff.dept)&&
+        canChangeSpecialty(req.bpd,staff);
+      return res.json({...state,canEdit:editEnabled,
+        canShowPoliceStatusEditButton:editEnabled&&canShowPoliceStatusEditButton(req.bpd,staff),
         history:history.docs.map(doc=>{
           const d=doc.data();
           return {label:String(d.label||'').slice(0,64),

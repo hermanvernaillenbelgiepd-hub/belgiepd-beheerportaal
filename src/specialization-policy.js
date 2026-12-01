@@ -83,6 +83,20 @@ export function canChangeSpecialty(actor,subject){
   if(!['officierenkader','korpsleiding'].includes(roleForDepartment(actor,'politie')))return false;
   return canEditPersonnel(actor,subject);
 }
+// The dossier quick-action is intentionally narrower than general
+// specialization management. Technical beheer keeps existing audited
+// administration rights, but this operational shortcut is visible only to
+// verified Police Officierenkader / Korpsleiding.
+export function canShowPoliceStatusEditButton(actor,subject){
+ const cadre=roleForDepartment(actor,'politie');
+ return Boolean(subject?.dept==='politie'&&
+   actor?.uid==='discord:'+actor?.discordId&&
+   ['officierenkader','korpsleiding'].includes(actor?.role)&&
+   ['officierenkader','korpsleiding'].includes(cadre)&&
+   actor?.departments?.includes('politie')&&
+   actor?.dossierNativeDepartments?.includes('politie')&&
+   canChangeSpecialty(actor,subject));
+}
 export function validateSpecialtyChange(body,dept,additional=[]){
   if(!body||typeof body!=='object'||Array.isArray(body)||
     Object.keys(body).some(k=>!['label','value','reason','expectedRevision'].includes(k)))
