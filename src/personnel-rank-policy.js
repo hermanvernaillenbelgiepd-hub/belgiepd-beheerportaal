@@ -107,6 +107,26 @@ export function canChangePoliceGrade(actor,subject){
   if(cadre==='officierenkader'&&grade>6)return false;
   return true;
 }
+// Explain a failed rank mutation without changing the authorization check.
+// An approved 900/Korpsleiding profile may promote OTHER members only when its
+// independent guild/manual cadre proof and personnel scope are current.
+export function policeGradeAuthorizationIssue(actor,subject){
+ const fallback='Geen actueel geverifieerde Politie-kaderbevoegdheid. Controleer je eigen Officierenkader- of Korpsleidingrol en meld je zo nodig opnieuw aan met Discord.';
+ if(!subject||subject.dept!=='politie')return fallback;
+ if(actor?.discordId===subject.personId)
+  return 'Je kunt je eigen rang of roepnummer niet wijzigen. Laat een andere bevoegde Korpsleiding of technisch beheer de aanvraag beoordelen.';
+ if(actor?.role==='korpsleiding'&&actor?.departmentRoles?.politie==='korpsleiding'&&
+    actor.uid==='discord:'+actor.discordId&&actor.departments?.includes('politie')&&
+    actor.discordPoliceRank!=='korpsleiding'&&actor.manualCorpsApproved!==true)
+  return 'Je portaalfunctie Korpsleiding is bekend, maar de onafhankelijke Discord-Korpsleidingrol is niet actueel geverifieerd. Vernieuw je eigen Discord-rollen of laat een andere bevoegde persoon het handmatige rolherstel goedkeuren. Er is niets opgeslagen.';
+ if(!actor?.dossierNativeDepartments?.includes('politie')||
+    !actor?.dossierAllowedDepartments?.includes('politie')||
+    !canReadPersonnelSubject(actor,subject))
+  return 'Je Politie-kaderbevoegdheid is aanwezig, maar de vereiste toegang tot dit afgeschermde personeelsdossier ontbreekt. Er is niets opgeslagen.';
+ if(policeCallGrade(subject.call)===null||policeSubjectGradeOption(subject)===null)
+  return 'De bestaande personeelsrang en het roepnummer komen niet eenduidig overeen. Controleer de fiche eerst; er is niets opgeslagen.';
+ return fallback;
+}
 export function allowedPoliceGradeChoices(actor){
   const cadre=verifiedPoliceRankAuthority(actor);
   if(!cadre)return [];
