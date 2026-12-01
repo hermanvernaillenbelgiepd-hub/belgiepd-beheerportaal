@@ -912,8 +912,11 @@ async function buildSnapshot({forceRefresh=false,includeArchived=false,focusRead
           year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
         visible=projectLeaveReturnChecking(visible,
           open.docs.map(d=>d.data()),approved.docs.map(d=>d.data()),today);
-      }
-    }catch(e){console.warn('CHECKING-roosterweergave niet beschikbaar:',e?.code||'gegevenscontrole')}
+      }else if(focusReadOnly)throw Error('FOCUS: verlofcontrole onvolledig');
+    }catch(e){
+      if(focusReadOnly)throw Error('FOCUS: verlofcontrole niet beschikbaar');
+      console.warn('CHECKING-roosterweergave niet beschikbaar:',e?.code||'gegevenscontrole')
+    }
   }
   if(focusReadOnly&&(!on||process.env.BPD_PERSONNEL_OVERRIDES_ACTIVE!=='true'||
     !specialties||!verifiedRosterApplied))
