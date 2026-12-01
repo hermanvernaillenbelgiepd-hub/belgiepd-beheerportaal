@@ -60,11 +60,15 @@ body.bpd-unified-dossier.dossier-onepage #panel .sheet-identity .dossier-header-
   display:block;
   padding:12px 15px!important;
 }
+/* Full-width specialties: title/actions above the chips, never a narrow
+   left grid track that breaks the word "Specialisaties" vertically. */
 body.bpd-unified-dossier.dossier-onepage #panel .dossier-header-specialties>.landscape-cell{
-  display:grid;
-  grid-template-columns:minmax(125px,160px) minmax(0,1fr);
-  gap:12px;
-  align-items:start;
+  display:flex!important;
+  flex-direction:column;
+  align-items:stretch;
+  gap:10px;
+  width:100%;
+  min-width:0;
   min-height:0;
   padding:0!important;
   margin:0!important;
@@ -72,13 +76,52 @@ body.bpd-unified-dossier.dossier-onepage #panel .dossier-header-specialties>.lan
   background:transparent!important;
 }
 body.bpd-unified-dossier.dossier-onepage #panel .dossier-header-specialties>.landscape-cell>h3{
-  margin:4px 0 0!important;
-  padding:0!important;
+  display:flex!important;
+  flex-direction:row;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:flex-start;
+  column-gap:10px;
+  row-gap:7px;
+  width:100%;
+  min-width:0;
+  margin:0!important;
+  padding:0 0 8px!important;
   border:0!important;
+  border-bottom:1px solid var(--sheet-line)!important;
   background:transparent!important;
   color:var(--sheet-text)!important;
   font-size:14px!important;
   line-height:1.5;
+}
+body.bpd-unified-dossier.dossier-onepage #panel .dossier-header-specialties .dossier-specialties-title{
+  flex:1 1 155px;
+  min-width:max-content;
+  white-space:nowrap;
+  overflow-wrap:normal;
+  word-break:normal;
+  font-size:14px;
+  font-weight:800;
+}
+body.bpd-unified-dossier.dossier-onepage #panel .dossier-header-specialties> .landscape-cell>h3 button{
+  flex:0 1 auto;
+  width:auto!important;
+  max-width:100%!important;
+  min-width:0;
+  min-height:32px;
+  padding:6px 10px!important;
+  white-space:nowrap;
+  overflow-wrap:normal;
+  font-size:11px!important;
+  line-height:1.25;
+}
+body.bpd-unified-dossier.dossier-onepage #panel .dossier-header-specialties .dossier-tile-toggle{
+  margin-left:0!important;
+}
+body.bpd-unified-dossier.dossier-onepage #panel .dossier-header-specialties #sheetMotardFeedback:not([hidden]){
+  margin:0!important;
+  padding:0!important;
+  line-height:1.45;
 }
 body.bpd-unified-dossier.dossier-onepage #panel .dossier-header-specialties .sheet-specialties{
   display:flex!important;
@@ -343,8 +386,10 @@ body.bpd-unified-dossier.dossier-onepage #panel #formalInlineArea>h3{
     display:flex!important;
   }
   body.bpd-unified-dossier.dossier-onepage #panel .dossier-header-specialties>.landscape-cell{
-    grid-template-columns:minmax(0,1fr);
-    gap:7px;
+    gap:8px;
+  }
+  body.bpd-unified-dossier.dossier-onepage #panel .dossier-header-specialties>.landscape-cell>h3{
+    justify-content:flex-start;
   }
 }
 @media(max-width:510px){
