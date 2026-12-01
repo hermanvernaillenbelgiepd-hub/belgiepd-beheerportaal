@@ -12,6 +12,8 @@ import {APPLICATION_TRACKS,APPLICATION_DEPARTMENTS,APPLICATION_OPENINGS_COLLECTI
  isCentralApplicationAuthority,cleanOpeningChange}
  from './application-tracks-policy.js';
 import {verifiedDiscordIdentity,USER_COLLECTION} from './user-access.js';
+import {verifyGuildAuthorizationRoles} from './discord-guild-authorization.js';
+import {MOTOR_INSTRUCTOR_DISCORD_ID} from './motor-instructor-roster-policy.js';
 import {
  SERVICE_APPLICATION_DEPARTMENTS,SERVICE_APPLICATION_COLLECTION,
  SERVICE_EVIDENCE_COLLECTION,serviceApplicationsReady,serviceEvidenceIngestReady,
@@ -73,7 +75,8 @@ export function installServiceApplicationRoutes(app,{
  verifyToken=token=>getAuth().verifyIdToken(token),
  getMember=id=>getFirestore().collection('bpd_discord_auth').doc(id).get(),
  getAccount=id=>getFirestore().collection(USER_COLLECTION).doc(id).get(),
- dbFactory=getFirestore,env=process.env,now=()=>new Date()
+ dbFactory=getFirestore,env=process.env,now=()=>new Date(),
+ verifyInstructorRoles=id=>verifyGuildAuthorizationRoles(id,{env})
 }={}){
  async function ownDiscord(req,res,next){
   res.set('Cache-Control','private, no-store');
@@ -115,11 +118,30 @@ export function installServiceApplicationRoutes(app,{
    if(snap?.stale||!Array.isArray(snap?.data))return denied(res,503,'Personeelsbron niet actueel');
    roster=snap.data;
   }catch{return denied(res,503,'Personeelsbron niet beschikbaar')}
-  if(!canViewServiceApplications(req.bpd,dept,roster))
-   return denied(res,403,'Geen inzage in sollicitaties van deze hulpdienst');
+  const actor=req.bpd;
+  const generalView=canViewServiceApplications(actor,dept,roster);
+  // A verified instructor may review only the MOTARD track; the display
+  // roster API is NEVER used for authorization or decision rights.
+  let instructor=false;
+  if(!generalView&&dept==='politie'&&
+     (!routeTrack||routeTrack.id==='politie_motard')&&
+     actor?.uid==='discord:'+actor.discordId&&
+     actor.departments?.includes('politie')&&
+     actor.portalDeveloperReadOnly!==true&&actor.portalTechnicalMode!==true&&
+     policeTrackEligibility('politie_motard',actor.discordId,roster).allowed){
+   try{
+    const live=await verifyInstructorRoles(actor.discordId);
+    instructor=live?.status==='ok'&&
+     Array.isArray(live.roleIds)&&MOTOR_INSTRUCTOR_DISCORD_ID!==null&&
+     live.roleIds.includes(MOTOR_INSTRUCTOR_DISCORD_ID);
+   }catch{/* Fail closed on unavailable Discord authorization. */}
+  }
+  if(!generalView&&!instructor)
+   return denied(res,403,'Geen inzage in sollicitaties van deze hulpdienst of specialisatie');
   req.serviceReviewer={dept,roster,
-   canDecide:canReviewServiceApplications(req.bpd,dept,roster),
-   canOverride:isCentralApplicationAuthority(req.bpd)};
+   instructorTrack:instructor?'politie_motard':null,
+   canDecide:instructor||canReviewServiceApplications(actor,dept,roster),
+   canOverride:isCentralApplicationAuthority(actor)};
   next();
  }
  // Only prompts/options are public: never publish answer keys or scores.
@@ -296,11 +318,12 @@ export function installServiceApplicationRoutes(app,{
     if(typeof searchId!=='string'||!ID.test(searchId))
      return denied(res,400,'Geef een volledig geldig Discord-ID op');
     const dept=req.serviceReviewer.dept;
-    const tracks=APPLICATION_TRACKS.filter(track=>track.department===dept);
+    const tracks=APPLICATION_TRACKS.filter(track=>track.department===dept&&
+     (!req.serviceReviewer.instructorTrack||track.id===req.serviceReviewer.instructorTrack));
     const results=await Promise.all(tracks.map(track=>dbFactory()
       .collection(SERVICE_APPLICATION_COLLECTION).doc(applicationKey(track.id,searchId)).get()));
     const rows=results.flatMap((snap,i)=>{
-     if(!snap.exists)return [];
+     if(!snap.exists||searchId===req.bpd.discordId)return [];
      const item=snap.data(),track=tracks[i];
      if(item?.department!==dept||item.discordId!==searchId||
         (item.track||item.department)!==track.id)return [];
@@ -309,21 +332,31 @@ export function installServiceApplicationRoutes(app,{
     });
     return res.json({...restricted(env),department:dept,reviewer:true,
      canDecide:req.serviceReviewer.canDecide,
-     canOverride:req.serviceReviewer.canOverride,cases:rows,limited:false,
+     canOverride:req.serviceReviewer.canOverride,
+     instructorTrack:req.serviceReviewer.instructorTrack,cases:rows,limited:false,
      exactSearch:true});
    }
+   const scope=req.serviceReviewer;
    const query=await dbFactory().collection(SERVICE_APPLICATION_COLLECTION)
-    .where('department','==',req.serviceReviewer.dept).limit(101).get();
-   const rows=query.docs.slice(0,100).map(x=>safeReviewerApplication(x.data()))
-    .filter(Boolean).sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||'')));
+    .where(scope.instructorTrack?'track':'department','==',
+      scope.instructorTrack||scope.dept).limit(101).get();
+   const rows=query.docs.slice(0,100).map(x=>x.data())
+    .filter(item=>item?.department===scope.dept&&
+      (!scope.instructorTrack||(item.track||item.department)===scope.instructorTrack))
+    .filter(item=>item.discordId!==req.bpd.discordId)
+    .map(safeReviewerApplication).filter(Boolean)
+    .sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||'')));
    return res.json({...restricted(env),department:req.serviceReviewer.dept,
     reviewer:true,canDecide:req.serviceReviewer.canDecide,
-    canOverride:req.serviceReviewer.canOverride,cases:rows,limited:query.size>100});
+    canOverride:req.serviceReviewer.canOverride,
+    instructorTrack:req.serviceReviewer.instructorTrack,cases:rows,limited:query.size>100});
   }catch{return denied(res,503,'Beoordelingswachtrij niet beschikbaar')}
  });
  app.get('/api/service-applications/:track/:discordId/history',
   requireManager,reviewScope,async(req,res)=>{
    if(!ID.test(req.params.discordId))return denied(res,400,'Ongeldige kandidaat');
+   if(req.params.discordId===req.bpd.discordId)
+    return denied(res,403,'Je kunt je eigen sollicitatie enkel via het kandidaatportaal bekijken');
    try{
     const track=applicationTrack(req.params.track);
     if(!track)return denied(res,400,'Onbekende sollicitatie');

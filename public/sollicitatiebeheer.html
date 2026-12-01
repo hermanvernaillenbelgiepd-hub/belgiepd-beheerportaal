@@ -64,7 +64,7 @@ html[data-bpd-theme="light"] .status{color:#204668;background:#e9f1fa}
 <main>
 <h1>Beoordelingswachtrij</h1>
 <p>Per hulpdienst alleen de sollicitaties waarvoor je geverifieerde leidinggevende inzage hebt. Motivering en beslissingen worden afzonderlijk gelogd. Aanvaarding geeft <strong>geen automatische personeelsfiche, rang of Discord-rol</strong>.</p>
-<section class="panel" aria-label="Sollicitaties openen of sluiten">
+<section class="panel" id="openingPanel" aria-label="Sollicitaties openen of sluiten">
 <h2>Sollicitaties openen / sluiten</h2>
 <p>Officierenkader of Korpsleiding voor politiespecialisaties, of de geverifieerde dienstleiding van de eigen hulpdienst. Een wijziging vraagt een reden en wordt gelogd. Openzetten kent geen bevoegdheden toe en omzeilt de FiveM-controle niet.</p>
 <div class="controls">
@@ -121,12 +121,12 @@ const fmt=value=>typeof value==='string'&&Number.isFinite(Date.parse(value))?
   day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}):
  'Onbekend';
 let auth=null,authSdk=null,rows=[],canDecide=false,canOverride=false,visibleCount=5,limited=false;
-let trackCatalog=[],openingState=null;
+let trackCatalog=[],openingState=null,instructorTrack=null;
 function feedback(message){$('feedback').textContent=message}
 const ownDept=()=>String($('department').value);
 const trackTitle=id=>trackCatalog.find(t=>t.id===id)?.label||id;
 function updateTrackLists(){
- const dept=ownDept(),tracks=trackCatalog.filter(t=>t.department===dept);
+ const dept=ownDept(),tracks=trackCatalog.filter(t=>t.department===dept&&(!instructorTrack||t.id===instructorTrack));
  const openSelect=$('openingTrack'),reviewSelect=$('caseTrack');
  const previous=openSelect.value,filter=reviewSelect.value;
  openSelect.replaceChildren();reviewSelect.replaceChildren();
@@ -449,10 +449,16 @@ async function load(){
   }
   rows=Array.isArray(data.cases)?data.cases:[];
   canDecide=data.canDecide===true;canOverride=data.canOverride===true;
+  instructorTrack=data.instructorTrack||null;
+  $('openingPanel').hidden=Boolean(instructorTrack);
+  updateTrackLists();
+  if(instructorTrack)$('caseTrack').value=instructorTrack;
+  $('department').disabled=Boolean(instructorTrack);
   limited=data.limited===true;
   visibleCount=5;
   $('permission').textContent=canOverride?
    'Centrale back-upbevoegdheid: je mag alle diensten beoordelen en bestaande beslissingen gemotiveerd overrulen. Geen automatische personeelsrechten.':
+   instructorTrack?'Je beoordeelt uitsluitend MOTARD-sollicitaties. Een aanvaarding kent nog geen MOTARD-status of personeelsrechten toe.':
    canDecide?'Je kunt beslissen over sollicitaties van deze hulpdienst. Een aanvaarding stelt niemand automatisch aan.':
    'Inzage alleen. Beoordelingen zijn voorbehouden aan geverifieerde dienstleiding.';
   $('overview').hidden=false;
@@ -494,8 +500,16 @@ $('moreCases').onclick=()=>{visibleCount+=10;render()};
   setupPortalLogin({button:$('login'),auth,authModule:authSdk,config:conf,
    onError:e=>feedback(e.message)});
   authSdk.onAuthStateChanged(auth,user=>{
-   if(user)void (async()=>{await fetchTrackCatalog();await load()})();
-   else{$('overview').hidden=true;rows=[];openingState=null;
+   if(user)void (async()=>{
+    instructorTrack=null;$('department').disabled=false;$('openingPanel').hidden=false;
+    const requested=new URLSearchParams(location.search).get('track');
+    if(requested==='politie_motard')$('department').value='politie';
+    await fetchTrackCatalog();
+    if(requested==='politie_motard')$('caseTrack').value=requested;
+    await load()
+   })();
+   else{$('overview').hidden=true;rows=[];openingState=null;instructorTrack=null;
+     $('department').disabled=false;$('openingPanel').hidden=false;
      $('openingToggle').disabled=true;feedback('Meld je aan met het bevoegde dienstaccount.')}
   });
  }catch(error){feedback(error.message)}

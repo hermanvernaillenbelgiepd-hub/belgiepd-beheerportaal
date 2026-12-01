@@ -454,3 +454,54 @@ test('Interview invitations are visible to candidates, private notes stay restri
   assert.equal([...db.docs.values()].filter(x=>x.action==='complete_interview').length,1);
  });
 });
+
+test('MOTARD instructor reviews only own specialization; role removal revokes access',async()=>{
+ const db=mockDb();
+ const instructor={uid:'discord:'+officer,discordId:officer,role:'basiskader',
+  departments:['politie'],departmentRoles:{politie:'basiskader'}};
+ const ownRecord={department:'politie',track:'politie_motard',discordId:id,
+  status:'submitted',revision:1,createdAt:now.toISOString(),applicantName:'MOTARD kandidaat'};
+ db.docs.set('bpd_service_applications/politie_motard_'+id,ownRecord);
+ db.docs.set('bpd_service_applications/politie_k9_'+id,{...ownRecord,track:'politie_k9'});
+ db.docs.set('bpd_service_applications/politie_motard_'+officer,{...ownRecord,discordId:officer});
+ let currentRoles=['1359656762289946755'];
+ const opts=options({db,getActor:()=>instructor});
+ opts.getSnapshot=async()=>({stale:false,data:[{dept:'politie',personId:officer,call:'303',status:'ACTIEF'}]});
+ opts.verifyInstructorRoles=async()=>({status:'ok',roleIds:currentRoles});
+ await withServer(opts,async api=>{
+  let r=await api('review?dept=politie');
+  assert.equal(r.status,200);assert.equal(r.data.instructorTrack,'politie_motard');
+  assert.equal(r.data.canDecide,true);assert.equal(r.data.canOverride,false);
+  assert.deepEqual(r.data.cases.map(x=>x.track),['politie_motard']);
+  r=await api('review?dept=politie&discordId='+id);
+  assert.deepEqual(r.data.cases.map(x=>x.track),['politie_motard']);
+  r=await api('review?dept=politie&discordId='+officer);
+  assert.deepEqual(r.data.cases,[]);
+  r=await api('politie_k9/'+id+'/history');
+  assert.equal(r.status,403);
+  r=await api('politie_motard/'+officer+'/history');
+  assert.equal(r.status,403);
+  r=await api('review?dept=brandweer');
+  assert.equal(r.status,403);
+  r=await api('openings?track=politie_motard');
+  assert.equal(r.status,403);
+  const review={action:'start_review',reason:'Ik behandel deze MOTARD-sollicitatie',expectedRevision:1};
+  r=await api('politie_k9/'+id+'/decision','POST',review);
+  assert.equal(r.status,403);
+  r=await api('politie_motard/'+officer+'/decision','POST',review);
+  assert.equal(r.status,403);
+  r=await api('politie_motard/'+id+'/decision','POST',review);
+  assert.equal(r.status,200);
+  r=await api('politie_motard/'+id+'/decision','POST',{
+    action:'accept',reason:'Kandidaat aanvaard voor opleiding',expectedRevision:2});
+  assert.equal(r.status,200);assert.equal(r.data.personnelCreated,false);
+  assert.equal(r.data.discordRolesChanged,false);
+  r=await api('politie_motard/'+id+'/override','POST',{
+    targetStatus:'rejected',reason:'Onbevoegde override van de instructeur',expectedRevision:3});
+  assert.equal(r.status,403);
+  currentRoles=[];
+  r=await api('review?dept=politie');
+  assert.equal(r.status,403);
+  assert.equal(db.docs.get('bpd_service_applications/politie_k9_'+id).status,'submitted');
+ });
+});
