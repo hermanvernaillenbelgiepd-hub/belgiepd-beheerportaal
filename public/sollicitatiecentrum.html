@@ -66,6 +66,20 @@ html[data-bpd-theme="light"] .actions a{background:#234b84;color:white}
 .application-note{width:100%;min-height:125px;resize:vertical;border:1px solid #57769b;
  border-radius:9px;background:#0e2037;color:#eef5ff;font:inherit;font-size:13px;
  padding:12px;max-width:100%}
+.application-form-section{border-top:1px solid #466584;padding-top:13px;margin-top:18px}
+.application-form-section h3{margin:0 0 7px;font-size:16px}
+.application-text{width:100%;max-width:100%;font:inherit;background:#0e2037;color:#eef5ff;
+ border:1px solid #57769b;border-radius:9px;padding:11px}
+.application-quiz{display:grid;gap:10px;margin:12px 0}
+.application-question{border:1px solid #466584;border-radius:9px;padding:13px;min-width:0}
+.application-question legend{font-weight:700;padding:0 5px}
+.application-question label,.application-training label{display:flex;align-items:flex-start;gap:8px;
+ margin:7px 0;font-size:13px;line-height:1.45}
+.application-training{display:flex;flex-wrap:wrap;gap:20px}
+.application-warning{border-left:3px solid #e8ab59;padding:10px;background:#42311e;border-radius:6px}
+html[data-bpd-theme="light"] :is(.application-text){background:white;color:#17304a;border-color:#91a6c2}
+html[data-bpd-theme="light"] :is(.application-question){border-color:#bdd0e4}
+html[data-bpd-theme="light"] .application-warning{background:#fff0d6;color:#674511}
 .application-entries{display:grid;gap:8px;margin:15px 0}
 .application-entry{border:1px solid #496485;border-radius:8px;background:#193553;
  padding:11px;font-size:13px;overflow-wrap:anywhere}
@@ -113,20 +127,81 @@ html[data-bpd-theme="light"] :is(.application-note,.application-track){backgroun
 <label id="applicationTrackLabel" class="application-field" for="applicationTrack" hidden>Politiespecialisatie</label>
 <select id="applicationTrack" class="application-track" hidden aria-label="Kies een politiespecialisatie"></select>
 <p id="applicationTrackCondition" class="muted"></p>
+<section class="application-form-section" aria-label="Persoonlijke gegevens">
+<h3>1. Identiteit</h3>
+<label class="application-field" for="applicationDiscordId">DC-ID (automatisch uit Discord, niet wijzigbaar)</label>
+<input id="applicationDiscordId" class="application-text" readonly aria-readonly="true" placeholder="Aanmelden met Discord">
+<label class="application-field" for="applicantName">Naam of roleplaynaam (verplicht)</label>
+<input id="applicantName" class="application-text" type="text" minlength="2" maxlength="90" autocomplete="nickname" placeholder="Naam zoals je bij BelgiëPD gekend bent">
+<label class="application-field" for="applicantAge">Leeftijd (in jaren)</label>
+<input id="applicantAge" class="application-text" type="number" min="1" max="120" step="1" inputmode="numeric" placeholder="Je leeftijd; geen geboortedatum">
+<p class="muted">Je leeftijd wordt alleen getoond aan bevoegd beoordelingskader. Er volgt geen automatische beslissing op basis van leeftijd.</p>
+</section>
+<section class="application-form-section" aria-label="Opleidingsbereidheid">
+<h3>2. Opleidingen?</h3>
+<div class="application-training" role="radiogroup" aria-label="Bereidheid om opleidingen te volgen">
+<label><input name="trainingWilling" type="radio" value="yes"> JA, ik ben bereid de opleiding te volgen</label>
+<label><input name="trainingWilling" type="radio" value="no"> NEE, ik ben niet bereid de opleiding te volgen</label>
+</div>
+</section>
+<section class="application-form-section" aria-label="Voorkennisquiz">
+<h3>3. Voorkennis en praktijksituaties</h3>
+<p class="muted">Beantwoord alle acht vragen. De antwoorden worden na indiening alleen door bevoegde beoordelaars nagekeken. Je ziet geen score, juiste antwoorden of goed/fout-feedback, ook niet achteraf.</p>
+<div id="applicationQuiz" class="application-quiz" aria-live="polite">De vragen worden geladen…</div>
+</section>
+<section class="application-form-section" aria-label="Ervaring">
+<h3>4. Eerdere ervaringen</h3>
+<label class="application-field" for="experienceLevel">Heb je eerder ervaring opgedaan?</label>
+<select id="experienceLevel" class="application-track">
+<option value="">Kies een antwoord</option>
+<option value="none">Nee, ik wil dit graag leren</option>
+<option value="limited">Ja, beperkte ervaring</option>
+<option value="experienced">Ja, uitgebreide ervaring</option>
+</select>
+<label class="application-field" for="experienceDetails">Vertel eventueel over je eerdere ervaring (vrijblijvend)</label>
+<textarea id="experienceDetails" class="application-note" maxlength="1500" placeholder="Bij welke dienst, wat heb je geleerd, of wat wil je nog leren?"></textarea>
+</section>
+
+<section class="application-form-section" aria-label="Hiërarchie">
+<h3>5. Samenwerking en hiërarchie</h3>
+<p>Kun je bevelen en richtlijnen opvolgen van een leidinggevende die jonger is dan jezelf?</p>
+<div class="application-training" role="radiogroup" aria-label="Richtlijnen van jongere leidinggevende">
+<label><input name="followsYoungerLeader" type="radio" value="yes"> JA</label>
+<label><input name="followsYoungerLeader" type="radio" value="no"> NEE</label>
+</div>
+<p>Heb je respect voor de hiërarchie en de bevoegdheden van leidinggevenden?</p>
+<div class="application-training" role="radiogroup" aria-label="Respect voor hiërarchie">
+<label><input name="respectsHierarchy" type="radio" value="yes"> JA</label>
+<label><input name="respectsHierarchy" type="radio" value="no"> NEE</label>
+</div>
+<p class="muted">Je antwoorden worden door de bevoegde leiding beoordeeld. Een NEE op deze vragen leidt niet automatisch tot weigering; een gespreksronde kan verduidelijking geven.</p>
+</section>
+<section class="application-form-section" aria-label="Motivatie">
+<h3>6. Motivatie en persoonlijke voorstelling</h3>
+<label class="application-field" for="applicationIntroduction">Stel jezelf voor in minstens 5 volledige zinnen (verplicht)</label>
+<textarea id="applicationIntroduction" class="application-note" minlength="70" maxlength="2500"
+ placeholder="Wie ben je? Wat vind je belangrijk? Waar ben je goed in? Wat wil je leren? Waarom past deze dienst bij jou?"></textarea>
 <label class="application-field" for="applicationMotivation">Waarom wil je deze hulpdienst versterken? (40–3000 tekens)</label>
 <textarea id="applicationMotivation" class="application-note" minlength="40" maxlength="3000"
  placeholder="Schrijf je persoonlijke motivatie voor deze hulpdienst. Vermeld geen medische of andere gevoelige privégegevens."></textarea>
+<label class="application-field" for="applicationExpectations">Wat verwacht je van deze dienst? (vrijblijvend)</label>
+<textarea id="applicationExpectations" class="application-note" maxlength="1200"></textarea>
+<label class="application-field" for="applicationStrengths">Welke sterke punten breng je mee? (vrijblijvend)</label>
+<textarea id="applicationStrengths" class="application-note" maxlength="1200"></textarea>
+</section>
+<div class="application-form-section">
+<h3>7. Controleren en indienen</h3>
+<p class="muted">Controleer de antwoorden zorgvuldig voordat je definitief indient. Quizantwoorden en scores worden niet teruggekoppeld aan de kandidaat.</p>
+</div>
 <div class="application-action-row">
 <button id="applicationSubmit" class="action" type="button" disabled>Aanvraag indienen</button>
 <button id="applicationRefresh" class="action secondary" type="button">Mijn aanvragen controleren</button>
 <a href="/sollicitatiebeheer.html">Voor bevoegde leiding: beoordelingswachtrij</a>
 </div>
 <div id="myApplications" class="application-entries" aria-live="polite"></div>
-<p class="muted">Een aanvraag blijft een afzonderlijk sollicitatiedossier. Ook bij goedkeuring worden roepnummer, personeelsrechten, Discord-rollen en opleidingstraject niet automatisch toegekend.</p>
 </section>
 <section class="panel" aria-live="polite" aria-labelledby="departmentTitle">
-<h2 id="departmentTitle">Politie · toekomstige instroom</h2>
-<p id="departmentNote">Beoordeling door het politioneel bevoegde kader. Toekenning van roepnummer, rechten of Discord-rollen gebeurt nooit automatisch door de sollicitatie.</p>
+<h2 id="departmentTitle">Toekomstige instroom</h2>
 <ol class="steps"><li><strong>1. Solliciteren</strong>Discord-identiteit en toelating controleren; afzonderlijke aanvraag wanneer opengesteld.</li>
 <li><strong>2. Beoordelen</strong>Bevoegd dienstkader behandelt uitsluitend de eigen hulpdienst.</li>
 <li><strong>3. Aanstelling</strong>Na afzonderlijke goedkeuring gecontroleerd registreren, zonder automatische rolgift.</li>
@@ -137,18 +212,56 @@ html[data-bpd-theme="light"] :is(.application-note,.application-track){backgroun
 <script type="module">
 const $=id=>document.getElementById(id);
 const names={politie:'Politie',brandweer:'Brandweer',ambulance:'Ambulance',depannage:'Depannage',burger:'Burger'};
-const notes={
- politie:'Beoordeling door het politioneel bevoegde kader. Toekenning van roepnummer, rechten of Discord-rollen gebeurt nooit automatisch door de sollicitatie.',
- brandweer:'Alleen bevoegde brandweerleiding mag aanvragen beoordelen. Een aanvaarding creëert niet automatisch een personeelsfiche.',
- ambulance:'Bevoegd AZLS-kader beoordeelt de aanvraag; stage en basisopleiding volgen afzonderlijk.',
- depannage:'Bevoegde depannageleiding beoordeelt de aanvraag; FAST- en AWV-bevoegdheden worden niet automatisch toegekend.',
- burger:'De afzonderlijke burgerprocedure blijft gesloten totdat de eigen toegangs- en beslissingsrechten actief zijn.'
-};
 let selectedDept='politie',selectedTrack='politie_motard';
 let workflow={enabled:false,proof:{verified:false},cases:[],openings:{},tracks:[]};
 let publicTracks=[];
 let publicOpeningState={enabled:false,openings:{}};
 let workflowAuthenticated=false;
+const quizBanks={},quizAnswersByDept={};
+async function loadApplicationQuiz(dept){
+ if(quizBanks[dept]){if(selectedDept===dept)renderApplicationQuiz();return}
+ try{
+  const response=await fetch('/api/service-applications/questions?department='+encodeURIComponent(dept),
+   {cache:'no-store'});
+  if(!response.ok)throw Error('Quizvragen tijdelijk niet beschikbaar');
+  const bank=await response.json();
+  if(bank.department!==dept||!Array.isArray(bank.questions)||bank.questions.length!==8)
+   throw Error('Onvolledige vragenlijst');
+  quizBanks[dept]=bank.questions;
+  if(selectedDept===dept)renderApplicationQuiz();
+ }catch(error){if(selectedDept===dept)$('applicationQuiz').textContent=error.message}
+}
+function renderApplicationQuiz(){
+ const dept=selectedDept,questions=quizBanks[dept]||[];
+ const list=$('applicationQuiz');list.replaceChildren();
+ if(!questions.length){list.textContent='Quizvragen laden…';return}
+ const answers=quizAnswersByDept[dept]||(quizAnswersByDept[dept]={});
+ for(const [index,question] of questions.entries()){
+  const fieldset=document.createElement('fieldset');fieldset.className='application-question';
+  const legend=document.createElement('legend');legend.textContent=(index+1)+'. '+question.prompt;
+  fieldset.append(legend);
+  for(const option of question.options){
+   const label=document.createElement('label');
+   const input=document.createElement('input');input.type='radio';
+   input.name='quiz-'+dept+'-'+question.id;input.value=option.value;
+   input.checked=answers[question.id]===option.value;
+   input.addEventListener('change',()=>{answers[question.id]=option.value});
+   const span=document.createElement('span');span.textContent=option.label;
+   label.append(input,span);fieldset.append(label);
+  }
+  list.append(fieldset);
+ }
+}
+function refreshTrainingNotice(){
+ const no=document.querySelector('input[name="trainingWilling"]:checked')?.value==='no';
+ for(const name of ['Voorkennisquiz','Ervaring','Hiërarchie','Motivatie']){
+  const section=document.querySelector('.application-form-section[aria-label="'+name+'"]');
+  if(section)section.hidden=no;
+ }
+ $('applicationSubmit').textContent=no?'Automatische weigering bevestigen':'Aanvraag indienen';
+}
+document.querySelectorAll('input[name="trainingWilling"]').forEach(input=>
+ input.addEventListener('change',refreshTrainingNotice));
 function renderServiceOpenings(){
  for(const button of document.querySelectorAll('[data-dept]')){
   const dept=button.dataset.dept;
@@ -166,9 +279,8 @@ document.querySelectorAll('[data-dept]').forEach(button=>button.addEventListener
  const dept=button.dataset.dept;
  selectedDept=dept;
  selectedTrack=dept==='politie'?'politie_motard':dept;
+ void loadApplicationQuiz(dept);
  for(const peer of document.querySelectorAll('[data-dept]'))peer.setAttribute('aria-pressed',String(peer===button));
- $('departmentTitle').textContent=names[dept]+' · toekomstige instroom';
- $('departmentNote').textContent=notes[dept];
  renderServiceWorkflow();
 }));
 const status=(message,state='verification_required')=>{
@@ -218,6 +330,7 @@ async function loadPublicApplicationStatus(){
   }catch{/* Het veilige standaardbericht blijft gelden: aanvragen niet als geopend tonen. */}
 }
 void loadPublicApplicationStatus();
+void loadApplicationQuiz(selectedDept);
 function renderServiceWorkflow(){
  const enabled=applicationDepts.includes(selectedDept);
  $('applicationFormPanel').hidden=!enabled;
@@ -248,6 +361,8 @@ function renderServiceWorkflow(){
  const own=workflow.cases?.find(x=>(x.track||x.department)===selectedTrack);
  const trackOpen=workflow.openings?.[selectedTrack]?.open===true;
  const ready=workflowAuthenticated&&workflow.enabled&&trackOpen;
+ $('applicationDiscordId').value=workflowAuthenticated?
+  String(auth?.currentUser?.uid||'').replace(/^discord:/,''):'Niet aangemeld';
  const canSubmit=Boolean(ready&&workflow.proof?.eligible&&!own);
  $('applicationSubmit').disabled=!canSubmit;
  $('applicationRefresh').disabled=!workflowAuthenticated;
@@ -265,7 +380,7 @@ function renderServiceWorkflow(){
   const card=document.createElement('div');card.className='application-entry';
   const title=document.createElement('strong');
   title.textContent=trackName(item.track||item.department)+' · '+{
-   submitted:'Ingediend',reviewing:'In behandeling',accepted:'Aanvaard',
+   submitted:'Ingediend',reviewing:'In behandeling',interview:'Uitgenodigd voor gespreksronde',accepted:'Aanvaard',
    rejected:'Afgewezen',withdrawn:'Ingetrokken'
   }[item.status];
   const date=document.createElement('span');
@@ -274,6 +389,13 @@ function renderServiceWorkflow(){
   if(item.decisionReason){
    const note=document.createElement('p');
    note.textContent='Beslissing: '+item.decisionReason;card.append(note);
+  }
+  if(item.status==='interview'){
+   const invite=document.createElement('p');
+   invite.textContent='Je bent uitgenodigd voor een gespreksronde. '+
+    (item.interviewAt?'Gepland op '+fmtDate(item.interviewAt)+'. ':'Het tijdstip wordt nog meegedeeld. ')+
+    (item.interviewChannel?'Locatie/kanaal: '+item.interviewChannel+'.':'');
+   card.append(invite);
   }
   if(item.status==='accepted'){
    const next=document.createElement('p');
@@ -285,7 +407,7 @@ function renderServiceWorkflow(){
    next.textContent='Dit dossier blijft bewaard. Neem voor eventuele verdere stappen contact op met de bevoegde leiding.';
    card.append(next);
   }
-  if(['submitted','reviewing'].includes(item.status)){
+  if(['submitted','reviewing','interview'].includes(item.status)){
    const withdraw=document.createElement('button');
    withdraw.className='action secondary';withdraw.type='button';
    withdraw.textContent='Aanvraag intrekken';
@@ -323,15 +445,55 @@ async function loadWorkflow(){
 }
 async function submitApplication(){
  const motivation=$('applicationMotivation').value.trim();
- if(!applicationDepts.includes(selectedDept)||motivation.length<40||motivation.length>3000){
-  $('applicationAvailability').textContent='Vul een persoonlijke motivatie van 40–3000 tekens in.';
+ const applicantAge=Number($('applicantAge').value);
+ const introduction=$('applicationIntroduction').value.trim();
+ const followsYoungerLeader=document.querySelector('input[name="followsYoungerLeader"]:checked')?.value;
+ const respectsHierarchy=document.querySelector('input[name="respectsHierarchy"]:checked')?.value;
+ const sentenceCount=introduction.split(/(?<=[.!?])\s+|\n+/u)
+   .filter(part=>part.trim().split(/\s+/).filter(Boolean).length>=3).length;
+ const applicantName=$('applicantName').value.trim();
+ const experienceLevel=$('experienceLevel').value;
+ const experienceDetails=$('experienceDetails').value.trim();
+ const expectations=$('applicationExpectations').value.trim();
+ const strengths=$('applicationStrengths').value.trim();
+ const willingness=document.querySelector('input[name="trainingWilling"]:checked')?.value;
+ const answers=quizAnswersByDept[selectedDept]||{};
+ if(applicantName.length<2||applicantName.length>90||!['yes','no'].includes(willingness)){
+  $('applicationAvailability').textContent='Vul een naam in en kies JA of NEE voor de verplichte opleiding.';
   return;
  }
+ if(willingness==='yes'){
+  if(!quizBanks[selectedDept]||quizBanks[selectedDept].length!==8||
+    Object.keys(answers).length!==8){
+   $('applicationAvailability').textContent='Beantwoord eerst alle acht quizvragen.';return;
+  }
+  if(!['none','limited','experienced'].includes(experienceLevel)||
+    !applicationDepts.includes(selectedDept)||motivation.length<40||motivation.length>3000||
+    !Number.isSafeInteger(applicantAge)||applicantAge<1||applicantAge>120||
+    introduction.length<70||introduction.length>2500||sentenceCount<5||
+    !['yes','no'].includes(followsYoungerLeader)||!['yes','no'].includes(respectsHierarchy)){
+   $('applicationAvailability').textContent=
+    'Controleer je leeftijd, de voorstelling (minstens 5 zinnen), motivatie, ervaring en beide hiërarchievragen.';
+   return;
+  }
+ }
+ if(willingness==='no'&&!confirm('Je koos NEE voor de verplichte opleiding. Na bevestiging wordt je sollicitatie automatisch geweigerd en gelogd. Wil je dit bevestigen?'))return;
  if(!workflow.enabled||!workflow.proof?.eligible)return;
  const button=$('applicationSubmit');button.disabled=true;
  try{
-  await applicationApi('submit','POST',{department:selectedDept,track:selectedTrack,motivation});
+  const saved=await applicationApi('submit','POST',{department:selectedDept,track:selectedTrack,
+   motivation:willingness==='no'?'':motivation,applicantName,
+   applicantAge:willingness==='yes'?applicantAge:null,
+   introduction:willingness==='yes'?introduction:'',
+   followsYoungerLeader:willingness==='yes'?followsYoungerLeader==='yes':null,
+   respectsHierarchy:willingness==='yes'?respectsHierarchy==='yes':null,
+   experienceLevel:willingness==='no'&&!experienceLevel?'not_provided':experienceLevel,
+   experienceDetails:willingness==='no'?'':experienceDetails,
+   expectations:willingness==='no'?'':expectations,
+   strengths:willingness==='no'?'':strengths,
+   trainingWilling:willingness==='yes',quizAnswers:willingness==='no'?{}:answers});
   $('applicationMotivation').value='';
+  if(saved.automaticRejection)$('applicationAvailability').textContent='Je aanvraag werd automatisch geweigerd omdat je NEE koos voor de verplichte opleiding.';
   await loadWorkflow();
  }catch(error){$('applicationAvailability').textContent=error.message}
  finally{renderServiceWorkflow()}
@@ -389,6 +551,8 @@ $('checkEligibility').onclick=()=>void check();
    onError:error=>status(error.message)});
   authSdk.onAuthStateChanged(auth,user=>{
    clear();$('checkEligibility').disabled=!user?.uid?.startsWith('discord:');
+   if(user?.uid?.startsWith('discord:')&&!$('applicantName').value.trim())
+    $('applicantName').value=user.displayName||'';
    void loadWorkflow();
    status(user?.uid?.startsWith('discord:')?
     'Discord aangemeld. Klik op Mijn voorwaarden controleren om je eigen FiveM-gegevens te lezen.':

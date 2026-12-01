@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import {once} from 'node:events';
 import {installServiceApplicationRoutes} from '../src/service-applications-routes.js';
+import {publicApplicationQuestions} from '../src/application-quiz.js';
 const id='298799630458552323',other='298799630458552324',guild='298799630458552325';
 const now=new Date('2026-11-24T14:15:00.000Z'),secret='r'.repeat(44);
 const env={DISCORD_GUILD_ID:guild,BPD_ENABLE_SERVICE_APPLICATIONS:'true',
@@ -62,6 +63,16 @@ async function withServer(options,run){
  const server=app.listen(0,'127.0.0.1');await once(server,'listening');
  const base='http://127.0.0.1:'+server.address().port+'/api/service-applications/';
  const api=async(path,method='GET',body,token='candidate')=>{
+  // Existing submission-flow tests supply valid interactive answers by default.
+  // Explicit trainingWilling values (including null) pass through unchanged.
+  if(path==='submit'&&body?.department&&body.trainingWilling===undefined){
+   const questions=publicApplicationQuestions(body.department).questions;
+   body={applicantName:'Test Kandidaat',applicantAge:25,
+    introduction:'Ik woon in België. Ik werk graag samen. Ik luister naar anderen. Ik wil nieuwe dingen leren. Ik neem verantwoordelijkheid.',
+    followsYoungerLeader:true,respectsHierarchy:true,experienceLevel:'none',
+    experienceDetails:'',expectations:'',strengths:'',trainingWilling:true,
+    quizAnswers:Object.fromEntries(questions.map(q=>[q.id,q.options[0].value])),...body};
+  }
   const response=await fetch(base+path,{method,headers:{Authorization:'Bearer '+token,
    ...(body?{'Content-Type':'application/json'}:{})},
    ...(body?{body:JSON.stringify(body)}:{})});
@@ -346,5 +357,151 @@ test('Exact candidate search reaches dossiers beyond the first 100 without cross
   assert.equal(r.status,400);
   r=await api('review?dept=ambulance&discordId='+id);
   assert.equal(r.status,403);
+ });
+});
+
+test('Candidate gets no quiz score or key; NEE is automatically rejected with a private audit',async()=>{
+ const db=mockDb();
+ await withServer(options({db}),async api=>{
+  let r=await api('questions?department=depannage');
+  assert.equal(r.status,200);assert.equal(r.data.questions.length,8);
+  assert.equal(JSON.stringify(r.data).includes('correctCount'),false);
+  assert.equal(JSON.stringify(r.data).includes('"correct"'),false);
+  const quizAnswers=Object.fromEntries(r.data.questions.map(q=>[q.id,'A']));
+  r=await api('telemetry','POST',{discordId:id,totalPlaySeconds:40000,
+   firstServerJoinAt:'2026-11-01T00:00:00.000Z'},secret);
+  assert.equal(r.status,202);
+  const application={department:'depannage',
+   motivation:'Ik wil helpen en ben benieuwd naar de procedures van de depannagedienst.',
+   applicantName:'Test Kandidaat',experienceLevel:'none',experienceDetails:'',
+   expectations:'',strengths:'',quizAnswers,trainingWilling:false};
+  r=await api('submit','POST',{...application,trainingWilling:null});
+  assert.equal(r.status,400);
+  r=await api('submit','POST',application);
+  assert.equal(r.status,201);assert.equal(r.data.status,'rejected');
+  assert.equal(r.data.automaticRejection,true);
+  assert.equal(r.data.quizSummary,undefined);
+  assert.equal(r.data.quiz,undefined);
+  const stored=db.docs.get('bpd_service_applications/depannage_'+id);
+  assert.equal(stored.status,'rejected');
+  assert.equal(stored.trainingWilling,false);
+  assert.equal(stored.decidedBy,'system:training_requirement');
+  assert.equal(stored.quiz,null);
+  assert.equal([...db.docs.values()].some(d=>d.action==='auto_rejected_training'),true);
+  r=await api('me');
+  assert.equal(r.status,200);assert.equal(r.data.cases[0].status,'rejected');
+  assert.equal(r.data.cases[0].quiz,undefined);
+  assert.equal(r.data.cases[0].quizSummary,undefined);
+  assert.equal(JSON.stringify(r.data).includes('quizAnswers'),false);
+  r=await api('review?dept=depannage');
+  assert.equal(r.status,200);assert.equal(r.data.cases[0].applicantName,'Test Kandidaat');
+  assert.equal(r.data.cases[0].quizSummary,null);
+  assert.equal(r.data.cases[0].trainingWilling,false);
+  assert.equal(db.docs.has('bpd_personnel/'+id),false);
+  assert.equal(db.docs.has('bpd_portal_users/'+id),false);
+ });
+});
+
+test('Interview invitations are visible to candidates, private notes stay restricted',async()=>{
+ const db=mockDb();
+ await withServer(options({db}),async api=>{
+  let r=await api('telemetry','POST',{discordId:id,totalPlaySeconds:40000,
+   firstServerJoinAt:'2026-11-01T00:00:00.000Z'},secret);
+  assert.equal(r.status,202);
+  r=await api('submit','POST',{department:'depannage',
+   motivation:'Ik wil graag voor de depannagedienst werken en relevante opleidingen volgen.'});
+  assert.equal(r.status,201);
+  const stored=db.docs.get('bpd_service_applications/depannage_'+id);
+  assert.equal(stored.applicantAge,25);
+  assert.equal(stored.followsYoungerLeader,true);
+  assert.equal(stored.respectsHierarchy,true);
+  assert.match(stored.introduction,/verantwoordelijkheid/);
+  r=await api('depannage/'+id+'/decision','POST',{
+   action:'start_review',reason:'Ik bekijk het dossier eerst',expectedRevision:1});
+  assert.equal(r.status,200);assert.equal(r.data.status,'reviewing');
+  const at='2026-12-01T19:00:00.000Z';
+  r=await api('depannage/'+id+'/decision','POST',{
+   action:'start_interview',reason:'Uitnodiging voor een persoonlijke gespreksronde',
+   interviewAt:at,interviewChannel:'Discord – wachtkamer',
+   expectedRevision:2});
+  assert.equal(r.status,200);assert.equal(r.data.status,'interview');
+  r=await api('me');
+  assert.equal(r.status,200);assert.equal(r.data.cases[0].status,'interview');
+  assert.equal(r.data.cases[0].interviewAt,at);
+  assert.equal(r.data.cases[0].interviewChannel,'Discord – wachtkamer');
+  assert.equal(r.data.cases[0].applicantAge,undefined);
+  assert.equal(r.data.cases[0].interviewNotes,undefined);
+  r=await api('depannage/'+id+'/decision','POST',{
+   action:'complete_interview',
+   reason:'Interne evaluatie: kandidaat communiceert rustig, opvolging aanbevolen.',
+   expectedRevision:3});
+  assert.equal(r.status,200);assert.equal(r.data.status,'reviewing');
+  r=await api('me');
+  assert.equal(r.status,200);
+  assert.equal(r.data.cases[0].interviewNotes,undefined);
+  assert.doesNotMatch(JSON.stringify(r.data),/Interne evaluatie/);
+  r=await api('review?dept=depannage');
+  assert.equal(r.status,200);
+  assert.match(r.data.cases[0].interviewNotes,/Interne evaluatie/);
+  assert.equal(r.data.cases[0].applicantAge,25);
+  assert.equal(r.data.cases[0].followsYoungerLeader,true);
+  r=await api('depannage/'+id+'/decision','POST',{
+   action:'accept',reason:'Kandidaat kan naar gecontroleerde instroom',
+   expectedRevision:4});
+  assert.equal(r.status,200);assert.equal(r.data.status,'accepted');
+  assert.equal(db.docs.has('bpd_personnel/'+id),false);
+  assert.equal([...db.docs.values()].filter(x=>x.action==='start_interview').length,1);
+  assert.equal([...db.docs.values()].filter(x=>x.action==='complete_interview').length,1);
+ });
+});
+
+test('MOTARD instructor reviews only own specialization; role removal revokes access',async()=>{
+ const db=mockDb();
+ const instructor={uid:'discord:'+officer,discordId:officer,role:'basiskader',
+  departments:['politie'],departmentRoles:{politie:'basiskader'}};
+ const ownRecord={department:'politie',track:'politie_motard',discordId:id,
+  status:'submitted',revision:1,createdAt:now.toISOString(),applicantName:'MOTARD kandidaat'};
+ db.docs.set('bpd_service_applications/politie_motard_'+id,ownRecord);
+ db.docs.set('bpd_service_applications/politie_k9_'+id,{...ownRecord,track:'politie_k9'});
+ db.docs.set('bpd_service_applications/politie_motard_'+officer,{...ownRecord,discordId:officer});
+ let currentRoles=['1359656762289946755'];
+ const opts=options({db,getActor:()=>instructor});
+ opts.getSnapshot=async()=>({stale:false,data:[{dept:'politie',personId:officer,call:'303',status:'ACTIEF'}]});
+ opts.verifyInstructorRoles=async()=>({status:'ok',roleIds:currentRoles});
+ await withServer(opts,async api=>{
+  let r=await api('review?dept=politie');
+  assert.equal(r.status,200);assert.equal(r.data.instructorTrack,'politie_motard');
+  assert.equal(r.data.canDecide,true);assert.equal(r.data.canOverride,false);
+  assert.deepEqual(r.data.cases.map(x=>x.track),['politie_motard']);
+  r=await api('review?dept=politie&discordId='+id);
+  assert.deepEqual(r.data.cases.map(x=>x.track),['politie_motard']);
+  r=await api('review?dept=politie&discordId='+officer);
+  assert.deepEqual(r.data.cases,[]);
+  r=await api('politie_k9/'+id+'/history');
+  assert.equal(r.status,403);
+  r=await api('politie_motard/'+officer+'/history');
+  assert.equal(r.status,403);
+  r=await api('review?dept=brandweer');
+  assert.equal(r.status,403);
+  r=await api('openings?track=politie_motard');
+  assert.equal(r.status,403);
+  const review={action:'start_review',reason:'Ik behandel deze MOTARD-sollicitatie',expectedRevision:1};
+  r=await api('politie_k9/'+id+'/decision','POST',review);
+  assert.equal(r.status,403);
+  r=await api('politie_motard/'+officer+'/decision','POST',review);
+  assert.equal(r.status,403);
+  r=await api('politie_motard/'+id+'/decision','POST',review);
+  assert.equal(r.status,200);
+  r=await api('politie_motard/'+id+'/decision','POST',{
+    action:'accept',reason:'Kandidaat aanvaard voor opleiding',expectedRevision:2});
+  assert.equal(r.status,200);assert.equal(r.data.personnelCreated,false);
+  assert.equal(r.data.discordRolesChanged,false);
+  r=await api('politie_motard/'+id+'/override','POST',{
+    targetStatus:'rejected',reason:'Onbevoegde override van de instructeur',expectedRevision:3});
+  assert.equal(r.status,403);
+  currentRoles=[];
+  r=await api('review?dept=politie');
+  assert.equal(r.status,403);
+  assert.equal(db.docs.get('bpd_service_applications/politie_k9_'+id).status,'submitted');
  });
 });

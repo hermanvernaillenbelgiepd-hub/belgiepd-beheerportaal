@@ -22,31 +22,51 @@ export const applicationKey=(track,id)=>applicationTrack(track)&&ID.test(String(
  track+'_'+id:null;
 export function cleanServiceApplication(body){
  if(!body||typeof body!=='object'||Array.isArray(body)||
-   Object.keys(body).some(k=>!['department','motivation','track'].includes(k)))
+   Object.keys(body).some(k=>!['department','motivation','track','applicantName',
+    'trainingWilling','experienceLevel','experienceDetails','expectations',
+    'strengths','quizAnswers','applicantAge','introduction','followsYoungerLeader',
+    'respectsHierarchy'].includes(k)))
   throw error('Onbekende velden in sollicitatie');
  const track=trackForApplication(body.department,body.track);
  if(!track)throw error('Kies een bestaande sollicitatie binnen de juiste hulpdienst');
  const motivation=typeof body.motivation==='string'?body.motivation.trim():'';
- if(motivation.length<40||motivation.length>3000||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(motivation))
+ if(motivation.length<(body.trainingWilling===false?0:40)||motivation.length>3000||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(motivation))
   throw error('Motivering moet tussen 40 en 3000 tekens bevatten');
  return {department:body.department,motivation,
    ...(body.track===undefined?{}:{track:track.id})};
 }
 export function cleanServiceDecision(body){
- if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['action','reason','expectedRevision'].includes(k)))
+ if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['action','reason','expectedRevision','interviewAt','interviewChannel'].includes(k)))
   throw error('Ongeldige beoordeling');
  const action=body.action;
  const reason=typeof body.reason==='string'?body.reason.trim():'';
- if(!['start_review','accept','reject'].includes(action)||reason.length<10||reason.length>1000||
+ if(!['start_review','start_interview','complete_interview','accept','reject'].includes(action)||reason.length<10||reason.length>1000||
     /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(reason)||
     !Number.isSafeInteger(body.expectedRevision)||body.expectedRevision<1)
   throw error('Kies een geldige beslissing met motivering en correcte revisie');
- return {action,reason,expectedRevision:body.expectedRevision};
+ const hasInterviewFields=Object.hasOwn(body,'interviewAt')||Object.hasOwn(body,'interviewChannel');
+ if(action!=='start_interview'&&hasInterviewFields)
+  throw error('Gespreksgegevens zijn alleen toegestaan bij een uitnodiging');
+ const interviewAt=body.interviewAt;
+ if(interviewAt!==undefined&&(typeof interviewAt!=='string'||
+   !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(interviewAt)||
+   !Number.isFinite(Date.parse(interviewAt))))
+  throw error('Ongeldig tijdstip voor de gespreksronde');
+ const interviewChannel=body.interviewChannel;
+ if(interviewChannel!==undefined&&(typeof interviewChannel!=='string'||
+   interviewChannel.trim().length>120||
+   /[<>\x00-\x1f\x7f]/.test(interviewChannel)))
+  throw error('Ongeldige gesprekslocatie');
+ return {action,reason,expectedRevision:body.expectedRevision,
+  ...(interviewAt===undefined?{}:{interviewAt:new Date(interviewAt).toISOString()}),
+  ...(interviewChannel===undefined?{}:{interviewChannel:interviewChannel.trim()})};
 }
 export function nextServiceApplicationStatus(status,action){
  if(status==='submitted'&&action==='start_review')return 'reviewing';
- if((status==='submitted'||status==='reviewing')&&action==='reject')return 'rejected';
- if(status==='reviewing'&&action==='accept')return 'accepted';
+ if(status==='reviewing'&&action==='start_interview')return 'interview';
+ if(status==='interview'&&action==='complete_interview')return 'reviewing';
+ if((status==='submitted'||status==='reviewing'||status==='interview')&&action==='reject')return 'rejected';
+ if((status==='reviewing'||status==='interview')&&action==='accept')return 'accepted';
  throw error('Deze beslissing past niet bij de huidige sollicitatiestatus',409);
 }
 export function canViewServiceApplications(actor,dept,roster=[]){
@@ -125,5 +145,6 @@ export function publicServiceApplication(record){
    discordId:record.discordId,
   status:record.status,revision:record.revision,createdAt:record.createdAt||null,
   updatedAt:record.updatedAt||null,motivation:record.motivation||'',
-  decisionReason:record.decisionReason||null,decidedBy:record.decidedBy||null};
+  decisionReason:record.decisionReason||null,decidedBy:record.decidedBy||null,
+  interviewAt:record.interviewAt||null,interviewChannel:record.interviewChannel||null};
 }

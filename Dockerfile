@@ -108,6 +108,7 @@ RUN node --test tests/bpd-player-activity-scope.test.js
 RUN node --test tests/portal-login-performance-audit.test.js
 RUN node --test tests/candidate-precheck.test.js
 RUN node --test tests/service-applications-policy.test.js
+RUN node --test tests/application-quiz.test.js
 RUN node --test tests/application-tracks.test.js
 RUN node --test tests/service-applications-routes.test.js
 RUN node --test tests/request-provenance-flow.test.js

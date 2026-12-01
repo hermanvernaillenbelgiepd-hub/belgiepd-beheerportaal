@@ -135,3 +135,23 @@ test('applicant and reviewer pages are separate, closed by default and both pars
   assert.equal(check.status,0,check.stderr);
  }
 });
+
+test('Interview stages are manual, reversible and subject to documented revisions',()=>{
+ assert.equal(nextServiceApplicationStatus('reviewing','start_interview'),'interview');
+ assert.equal(nextServiceApplicationStatus('interview','complete_interview'),'reviewing');
+ assert.equal(nextServiceApplicationStatus('interview','accept'),'accepted');
+ assert.equal(nextServiceApplicationStatus('interview','reject'),'rejected');
+ assert.throws(()=>nextServiceApplicationStatus('submitted','start_interview'));
+ assert.throws(()=>nextServiceApplicationStatus('rejected','start_interview'));
+ assert.deepEqual(cleanServiceDecision({action:'start_interview',
+  expectedRevision:2,reason:'Uitnodiging voor een persoonlijke gespreksronde',
+  interviewAt:'2026-12-01T19:00:00.000Z',interviewChannel:'Discord – wachtkamer AZLS'}),
+ {action:'start_interview',expectedRevision:2,
+  reason:'Uitnodiging voor een persoonlijke gespreksronde',
+  interviewAt:'2026-12-01T19:00:00.000Z',interviewChannel:'Discord – wachtkamer AZLS'});
+ for(const payload of [
+  {action:'start_review',expectedRevision:1,reason:'Afspraak wordt bevestigd',interviewAt:'2026-12-01T19:00:00.000Z'},
+  {action:'start_interview',expectedRevision:2,reason:'Gesprek wordt ingepland',interviewAt:'morgen'},
+  {action:'start_interview',expectedRevision:2,reason:'Gesprek wordt ingepland',interviewChannel:'<' }
+ ])assert.throws(()=>cleanServiceDecision(payload));
+});
