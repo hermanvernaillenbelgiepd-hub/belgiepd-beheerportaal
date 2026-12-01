@@ -10,6 +10,9 @@ import {PERSONNEL_SPECIALIZATIONS_COLLECTION,specialtyReadEnabled,
 import {defaultSpecialtyRoleLinks,POLICE_PATCH_PRESET_VERSION} from './specialty-role-presets.js';
 import {verifiedRagoQualification,overlayVerifiedRagoItems} from './rago-qualification-display.js';
 import {verifyLiveSpecialtyRoles} from './specialty-live-discord-sync.js';
+import {getBelgiumPdDisplayRoles} from './bpd-discord-users-display.js';
+import {canViewMotorInstructorRoster,motorInstructorRosterFromRoles,MOTOR_INSTRUCTOR_DISCORD_ID}
+ from './motor-instructor-roster-policy.js';
 const error=(res,status,message)=>res.status(status).json({error:message});
 const failure=(code,message)=>Object.assign(new Error(message),{httpStatus:code});
 function handleError(res,e){
@@ -18,6 +21,45 @@ function handleError(res,e){
   return error(res,503,'Specialisatieregister tijdelijk niet beschikbaar');
 }
 export function installSpecializationRoutes(app,{requireUser,getSnapshot}){
+  // The instructor roster is derived on demand, from verifiable role IDs.
+  // Never write it into personnel records or confer qualifications.
+  app.get('/api/training-specialty/motard/roster',requireUser,async(req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    if(!specialtyReadEnabled(process.env))
+      return error(res,503,'Specialisatielijst tijdelijk niet beschikbaar');
+    const actor=req.bpd;
+    if(actor?.uid!=='discord:'+actor?.discordId||
+       !actor?.departments?.includes('politie'))
+      return error(res,403,'Een geverifieerd Politie-account is vereist');
+    try{
+      const now=Date.now(),db=getFirestore();
+      const auth=await db.collection('bpd_discord_auth').doc(actor.discordId).get();
+      const data=auth.data()||{};
+      const validAuth=data.guildId===process.env.DISCORD_GUILD_ID&&
+        Number.isSafeInteger(data.verifiedAt)&&data.verifiedAt<=now+60000&&
+        now-data.verifiedAt<=60000&&
+        Array.isArray(data.roleIds)&&data.roleIds.every(x=>/^\d{15,22}$/.test(x));
+      const live=await verifyLiveSpecialtyRoles(actor.discordId);
+      const roleIds=live.verified?
+        (live.status==='ok'?live.roleIds:[]):
+        (validAuth?data.roleIds:[]);
+      if(!canViewMotorInstructorRoster(actor,roleIds))
+        return error(res,403,'Alleen de geverifieerde MOTARD-instructeur of bevoegd Politiekader kan dit overzicht zien');
+      const [personnel,roles]=await Promise.all([getSnapshot(),getBelgiumPdDisplayRoles()]);
+      if(personnel?.stale||!Array.isArray(personnel?.data))
+        return error(res,503,'Personeelsgegevens zijn momenteel niet actueel');
+      const members=motorInstructorRosterFromRoles(personnel.data,roles);
+      if(!members)return error(res,503,'De officiële Discord-rollen zijn tijdelijk niet controleerbaar');
+      return res.json({
+        specialization:'MOTARD',roleId:MOTOR_INSTRUCTOR_DISCORD_ID,
+        source:'verified_belgiepd_discord_api',
+        displayOnly:true,personnelCreated:false,
+        qualificationsChanged:false,discordRolesChanged:false,
+        count:members.length,members
+      });
+    }catch(e){return handleError(res,e)}
+  });
+
   async function subject(req){
     const {dept,discordId}=req.params;
     if(!validPersonnelKey(dept,discordId))throw failure(400,'Ongeldige personeelsreferentie');

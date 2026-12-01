@@ -88,7 +88,15 @@ main .row h2{margin:0}
 <div id="registerPane" role="tabpanel" aria-labelledby="registerTab" hidden>
  <p>Voor gemachtigde leiding, instructeurs, Middenkader, Officierenkader en Korpsleiding binnen hun eigen hulpdienst.</p>
  <section class="card" id="inboxPanel" hidden><div class="row"><h2>Te behandelen aanvragen</h2><button class="secondary" id="reload" type="button">Vernieuwen</button></div><div id="inbox"></div></section>
- <section class="card" id="trainingRegisterSection" hidden>
+ <section class="card" id="motorRosterPanel" hidden>
+  <div class="row"><h2>MOTARD · leden volgens Discord</h2>
+    <button class="secondary" type="button" id="motorRosterRefresh">Vernieuwen</button></div>
+  <p>Automatisch samengesteld uit geverifieerde MOTARD-rollen van leden met een politiepersoneelsfiche.
+    Geen automatische opleidingen, aanstellingen of bevoegdheden.</p>
+  <p id="motorRosterSummary" class="status" role="status"></p>
+  <div id="motorRosterEntries"></div>
+</section>
+<section class="card" id="trainingRegisterSection" hidden>
   <h2>Opleidingen registreren</h2>
   <p>Gebruik het bestaande beveiligde register voor opleidingsresultaten, registraties en historiek. Rechten en logging blijven hetzelfde.</p>
   <iframe id="trainingRegisterFrame" class="training-frame" title="Beveiligd opleidingsregister" loading="lazy" referrerpolicy="same-origin" hidden></iframe>
@@ -143,6 +151,41 @@ async function api(url,body){
  if(!r.ok)throw Error(result.error||'Aanvraag mislukt');
  return result;
 }
+async function loadMotorRoster(){
+ const panel=$('motorRosterPanel');panel.hidden=true;
+ try{
+  const data=await api('/api/training-specialty/motard/roster');
+  if(!Array.isArray(data.members)||data.displayOnly!==true)throw Error('Ongeldige MOTARD-lijst');
+  const list=$('motorRosterEntries');list.replaceChildren();
+  const counted={Stage:0,Ja:0,INSTRUCTEUR:0};
+  for(const person of data.members){
+   if(Object.hasOwn(counted,person.discordStatus))counted[person.discordStatus]++;
+   const item=el('div','');item.className='entry';
+   const header=el('strong',(person.call||'—')+' · '+person.name+' · DC-ID '+person.discordId);
+   item.append(header);
+   const badge=el('span',person.discordStatus==='INSTRUCTEUR'?'Instructeur':
+     person.discordStatus==='Stage'?'In opleiding':'Volwaardig');
+   badge.className='pill';item.append(badge);
+   if(person.recordedStatus&&person.recordedSource==='manual'&&
+      person.recordedStatus!==person.discordStatus){
+     const note=el('small','Geregistreerde status: '+person.recordedStatus+
+       ' (handmatige registratie blijft leidend)');
+     item.append(note);
+   }
+   list.append(item);
+  }
+  $('motorRosterSummary').textContent=data.count+' gekoppelde leden · '+
+   counted.Stage+' in opleiding · '+counted.Ja+' volwaardig · '+
+   counted.INSTRUCTEUR+' instructeurs';
+  if(!list.children.length)list.textContent='Geen politieleden met de gekoppelde MOTARD-rollen gevonden.';
+  panel.hidden=false;
+  return true;
+ }catch(error){
+  // Unauthorized users do not see a role-based member directory.
+  return false;
+ }
+}
+$('motorRosterRefresh').onclick=()=>void loadMotorRoster();
 function options(select,items){select.replaceChildren(...items.map(v=>new Option(v.label,v.value)))}
 function syncCourse(){
  const dept=$('department').value;
@@ -243,7 +286,8 @@ async function load(){
   }
   canRegister=Object.values(registrationRights?.permissions||{}).some(p=>
     p?.['training.log']===true);
-  $('registerTab').hidden=!(canReview||canRegister);
+  const hasMotorRoster=await loadMotorRoster();
+  $('registerTab').hidden=!(canReview||canRegister||hasMotorRoster);
   $('trainingRegisterSection').hidden=!canRegister;
   $('inboxPanel').hidden=!canReview;
   $('inbox').replaceChildren(...incoming.map(x=>entry(x,true)));
