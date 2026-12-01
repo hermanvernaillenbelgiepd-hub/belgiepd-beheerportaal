@@ -431,7 +431,7 @@ header button{padding:7px 10px;font-size:12px}
 </div>
 <label for="manualReason">Motivering (minimaal 15 tekens)</label>
 <textarea id="manualReason" required minlength="15" maxlength="500" rows="2" placeholder="Vermeld de reden en wie de functie bevestigde"></textarea>
-<div class="controls"><button id="manualRequest" type="submit">Ter goedkeuring indienen</button><button id="manualRefresh" type="button" class="alt">Overzicht vernieuwen</button></div>
+<div class="controls"><button id="manualOwn" type="button" class="alt">Mijn eigen DC-ID invullen</button><button id="manualRequest" type="submit">Ter goedkeuring indienen</button><button id="manualRefresh" type="button" class="alt">Overzicht vernieuwen</button></div>
 </form>
 <p id="manualMessage" class="muted" role="status"></p>
 <div class="scroller"><table><thead><tr><th>Discord-ID</th><th>Hulpdienst / kader</th><th>Status</th><th>Aanvrager</th><th>Beslissing</th></tr></thead><tbody id="manualRecords"></tbody></table></div>
@@ -441,6 +441,23 @@ header button{padding:7px 10px;font-size:12px}
 <h2>🛡️ Beheertoegang hulpdiensten</h2>
 <p>Bestuur en technisch beheer kunnen rechten per hulpdienst toekennen. Korpsleiding mag dit alleen voor de eigen hulpdienst (Brandweer: geverifieerde ZONE-chef). Elke wijziging vereist een motivering en wordt gelogd.</p>
 <div class="grant-info"><strong>Wat houdt dit in?</strong><p class="muted"><strong>Bekijken</strong>: uitsluitend inzage. <strong>Beperkte toegang</strong>: dossiers bekijken en gewone notities toevoegen. <strong>Volledige toegang</strong>: daarnaast observaties, sancties en opleidingen registreren en corrigeren binnen de gekozen hulpdienst. Dit geeft geen bevoegdheid om rangen, Discord- of portaalrollen te wijzigen.</p></div>
+<div id="dossierGrantSelfBox">
+<h3>Eigen beheertoegang aanvragen</h3>
+<p class="muted">Vraag lees- of dossierbeheertoegang aan binnen je eigen hulpdienst. Je aanvraag geeft nog geen rechten: een andere bevoegde Korpsleiding of technisch beheer beslist met motivering.</p>
+<form id="dossierGrantSelfForm">
+<div class="grid">
+<div><label for="dossierGrantSelfDept">Mijn hulpdienst</label><select id="dossierGrantSelfDept" required></select></div>
+<div><label for="dossierGrantSelfLevel">Gevraagde toegang</label><select id="dossierGrantSelfLevel">
+<option value="read">Alleen lezen</option><option value="manage">Beperkte toegang</option>
+<option value="full">Volledige toegang</option></select></div>
+<div><label for="dossierGrantSelfReason">Motivering</label><input id="dossierGrantSelfReason"
+ minlength="10" maxlength="300" required placeholder="Waarom vraag je deze toegang?"></div>
+</div>
+<button type="submit" id="dossierGrantSelfSubmit">Ter goedkeuring indienen</button>
+</form>
+</div>
+<div id="dossierGrantManagerArea" hidden>
+<h3>Bevoegd dossierbeheer</h3>
 <p id="dossierGrantScope" class="muted" role="status">Selecteer een hulpdienst en een rechtenniveau. Machtigingen gelden uitsluitend voor die dienst, na controle op de server.</p>
 <form id="dossierGrantForm">
 <div class="grid">
@@ -458,6 +475,9 @@ header button{padding:7px 10px;font-size:12px}
 </div>
 <h3>Toegekende machtigingen</h3>
 <div class="scroller"><table><thead><tr><th>Gebruiker</th><th>Hulpdienst</th><th>Niveau</th><th>Status</th><th>Actie</th></tr></thead><tbody id="dossierGrantRows"></tbody></table></div>
+</div>
+<h3>Aanvragen om dossierbeheertoegang</h3>
+<div class="scroller"><table><thead><tr><th>DC-ID</th><th>Hulpdienst</th><th>Gevraagd niveau</th><th>Status</th><th>Beslissing</th></tr></thead><tbody id="dossierGrantRequestRows"></tbody></table></div>
 </section>
 <section id="toSection" class="card" hidden aria-labelledby="toTitle">
 <h2 id="toTitle">TO-dienstbord · toegangsbeheer</h2>
@@ -477,7 +497,7 @@ header button{padding:7px 10px;font-size:12px}
 </section>
 <section id="boardSection" class="card" hidden>
 <h2>Bestuur · afzonderlijke bestuursfunctie</h2>
-<p>De <strong>Discord-rol Bestuur</strong> en een <strong>formele bestuursaanstelling</strong> zijn twee afzonderlijke zaken. Een recent geverifieerde Discord-rol kan toegang geven tot dossier- en hulpdienstbeheer zonder bestuursaanstelling in dit register. Een formele bestuursaanstelling wordt apart goedgekeurd door technisch beheer; er worden daarbij geen personeels-, Discord- of portaalrollen toegekend.</p>
+<p>De <strong>Discord-rol Bestuur</strong> en een <strong>formele bestuursaanstelling</strong> zijn twee afzonderlijke zaken. Een recent geverifieerde Discord-rol kan toegang geven tot dossier- en hulpdienstbeheer zonder bestuursaanstelling in dit register. Een formele bestuursaanstelling wordt apart goedgekeurd door een andere geverifieerde Korpsleiding of technisch beheer; er worden daarbij geen personeels-, Discord- of portaalrollen toegekend.</p>
 <div id="boardOwn" class="muted">Bestuursstatus controleren…</div>
 <p id="boardDiscordStatus" class="muted" hidden></p>
 <p id="boardHelp" class="muted" hidden></p>
@@ -487,7 +507,7 @@ header button{padding:7px 10px;font-size:12px}
 <h3>Bestuurslid voordragen</h3>
 <form id="boardNominationForm">
 <div class="grid">
-<div><label for="boardTarget">Discord-ID van kandidaat</label><input id="boardTarget" pattern="[0-9]{15,22}" maxlength="22" required placeholder="Discord-ID van goedgekeurd personeelsaccount"></div>
+<div><label for="boardTarget">Discord-ID van kandidaat</label><button id="boardOwn" class="alt" type="button">Mijn eigen DC-ID invullen</button><input id="boardTarget" pattern="[0-9]{15,22}" maxlength="22" required placeholder="Discord-ID van goedgekeurd personeelsaccount"></div>
 <div><label for="boardReason">Motivering (minimaal 15 tekens)</label><input id="boardReason" minlength="15" maxlength="500" required placeholder="Reden voor de voorgestelde bestuursaanstelling"></div>
 </div>
 <fieldset><legend>Specifieke bestuursmachtigingen, standaard geen</legend>
@@ -1379,7 +1399,10 @@ async function loadManualRoles(){
     const body=$('manualRecords');body.replaceChildren();
     const records=data.requests||[];
     manualRoleCatalog=data.roleCatalog||null;
+    $('manualRoleSection').dataset.actorDiscordId=data.actorDiscordId||'';
     updateManualServiceRoleOptions();
+    $('manualId').readOnly=data.canPropose!==true;
+    if(data.canPropose!==true)$('manualId').value=data.actorDiscordId||'';
     $('manualMessage').textContent=records.length+' handmatige aanvraag/aanvragen · '+
       (data.canSoloApprove?'Geverifieerde technische beheermodus: je mag ook je eigen ingediende verzoeken voor andere leden goedkeuren. Iedere beslissing wordt gelogd.':
         'Goedkeuring vereist een tweede bevoegde persoon.');
@@ -1395,7 +1418,7 @@ async function loadManualRoles(){
       cell(tr,status);
       cell(tr,item.requestedBy||'—');
       const actions=document.createElement('div');actions.className='controls';
-      if(item.status==='pending'&&data.canApprove&&
+      if(item.status==='pending'&&data.canApprove&&item.discordId!==data.actorDiscordId&&
         (item.dept!=='burger'||data.canApproveCitizenCouncil)){
         for(const decision of ['approved','rejected']){
           const button=document.createElement('button');button.type='button';
@@ -1465,6 +1488,10 @@ function updateManualServiceRoleOptions(){
 }
 $('manualDept').onchange=updateManualServiceRoleOptions;
 updateManualServiceRoleOptions();
+$('manualOwn').onclick=()=>{
+ const id=$('manualRoleSection').dataset.actorDiscordId;
+ if(id)$('manualId').value=id;
+};
 $('manualRoleForm').onsubmit=async event=>{
   event.preventDefault();
   const btn=$('manualRequest');btn.disabled=true;
@@ -1585,6 +1612,8 @@ async function boardRefresh(){
   try{
     const result=await api('/api/board/overview');
     $('boardNominationSection').hidden=!(result.canNominate&&boardWritesEnabled);
+    $('boardTarget').readOnly=result.canNominateOthers!==true;
+    if(result.canNominateOthers!==true)$('boardTarget').value=result.actorDiscordId||'';
     $('boardTableWrap').hidden=false;
     const body=$('boardTable');body.replaceChildren();
     if(!result.appointments?.length){
@@ -1600,7 +1629,7 @@ async function boardRefresh(){
       boardCell(tr,(record.status==='pending'?record.requestedPermissions:record.permissions)
         .map(k=>boardLabels[k]||k).join(', ')||'Geen');
       const actions=document.createElement('td');
-      if(result.canDecide&&boardWritesEnabled){
+      if(result.canDecide&&boardWritesEnabled&&record.discordId!==result.actorDiscordId){
         const operations=record.status==='pending'?
           [['approved','Goedkeuren'],['rejected','Afwijzen']]:
           record.status==='approved'?[['revoke','Intrekken']]:[];
@@ -1640,6 +1669,12 @@ async function boardRefresh(){
     $('boardTableWrap').hidden=true;
   }
 }
+$('boardOwn').onclick=async()=>{
+ try{
+  const result=await api('/api/board/overview');
+  $('boardTarget').value=result.actorDiscordId||'';
+ }catch(e){notice(e.message,true)}
+};
 $('boardNominationForm').onsubmit=async event=>{
   event.preventDefault();if(!boardWritesEnabled)return;
   const btn=$('boardNominate');btn.disabled=true;
@@ -1651,7 +1686,7 @@ $('boardNominationForm').onsubmit=async event=>{
       discordId:$('boardTarget').value.trim(),
       reason:$('boardReason').value.trim(),permissions}});
     $('boardNominationForm').reset();
-    notice('Bestuursvoordracht ingediend. Alleen technisch beheer kan ze goedkeuren.');
+    notice('Bestuursvoordracht ingediend. Een andere geverifieerde Korpsleiding of technisch beheer moet deze goedkeuren.');
     await boardRefresh();
   }catch(e){notice(e.message,true)}finally{btn.disabled=false}
 };
