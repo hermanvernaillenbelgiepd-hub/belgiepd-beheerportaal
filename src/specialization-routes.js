@@ -37,7 +37,7 @@ export function installSpecializationRoutes(app,{requireUser,getSnapshot}){
       const data=auth.data()||{};
       const validAuth=data.guildId===process.env.DISCORD_GUILD_ID&&
         Number.isSafeInteger(data.verifiedAt)&&data.verifiedAt<=now+60000&&
-        now-data.verifiedAt<24*3600000&&
+        now-data.verifiedAt<=60000&&
         Array.isArray(data.roleIds)&&data.roleIds.every(x=>/^\d{15,22}$/.test(x));
       const live=await verifyLiveSpecialtyRoles(actor.discordId);
       const roleIds=live.verified?
