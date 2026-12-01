@@ -89,6 +89,7 @@ RUN node --test tests/discord-role-audit.test.js
 RUN node --test tests/portal-one-login-navigation.test.js
 RUN node --test tests/service-role-hierarchy-instructor.test.js
 RUN node --test tests/portal-service-scoped-navigation.test.js
+RUN node --test tests/focus-roster.test.js
 RUN node --test tests/technical-integration-status.test.js
 RUN node --test tests/bpd-duty-schema-inspector.test.js
 RUN node --test tests/bpd-duty-times-self.test.js

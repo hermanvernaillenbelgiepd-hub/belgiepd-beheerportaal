@@ -1,0 +1,134 @@
+import {createHash,timingSafeEqual} from 'node:crypto';
+import {getFirestore} from 'firebase-admin/firestore';
+import {isIP} from 'node:net';
+import {focusPersonnel,focusRow,focusRestrictionKeys} from './focus-roster-policy.js';
+import {SPECIALTY_RESTRICTION_COLLECTION,restrictionToday} from './specialty-restriction-policy.js';
+import {isSivTrainingSanction} from './siv-training-restriction-policy.js';
+const DEPTS=new Set(['politie','brandweer','ambulance','depannage','burger']);
+const enabled=env=>env.FOCUS_ROSTER_ENABLED==='true';
+const validKey=v=>typeof v==='string'&&v.length>=32&&v.length<=512&&
+ !/^(?:CHANGE_ME|PLACEHOLDER|YOUR_|JOUW_)/i.test(v)&&!/[\s\x00-\x1f]/.test(v);
+const hash=v=>createHash('sha256').update(v,'utf8').digest();
+const eq=(a,b)=>timingSafeEqual(hash(a),hash(b));
+const ready=env=>enabled(env)&&validKey(env.FOCUS_API_KEY);
+const state={lastReceivedAt:null,lastCode:null,lastCount:null,lastSuccessAt:null};
+export function focusIntegrationStatus(env=process.env,now=Date.now()){
+ const active=ready(env),recent=state.lastSuccessAt&&now-Date.parse(state.lastSuccessAt)<=15*60000;
+ const detail=!enabled(env)?'FOCUS-export uitgeschakeld.':
+  !validKey(env.FOCUS_API_KEY)?'Geheime sleutel ontbreekt of is ongeldig.':
+  state.lastCode===null?'Ingesteld; nog geen geauthenticeerde oproep ontvangen.':
+  'Laatste geauthenticeerde oproep: HTTP '+state.lastCode+
+   (state.lastCount===null?'':' · '+state.lastCount+' personeelsleden')+
+   '. Status sinds laatste serverstart.';
+ return {id:'focus',title:'FOCUS · personeelsrooster',
+  state:!active?'disabled':state.lastCode!==null&&state.lastCode!==200?'error':recent?'connected':'waiting',
+  detail,lastReceivedAt:state.lastReceivedAt};
+}
+function https(req,env){
+ // Render terminates TLS at its ingress. Only trust its forwarded-proto
+ // on that deployment; direct local access cannot assert HTTPS by header.
+ return req.socket.encrypted===true||
+  (env.RENDER==='true'&&req.get('x-forwarded-proto')==='https');
+}
+function peer(req){
+ const address=req.socket.remoteAddress;
+ return typeof address==='string'&&isIP(address)?address:'unknown';
+}
+async function readRestrictions(db,dept,people,now){
+ const today=restrictionToday(now),out=new Map();
+ // Bounded per-person reads: no global dossier export or broad collection
+ // group query. Read only the sanction category; discard all private fields.
+ for(let i=0;i<people.length;i+=8){
+  await Promise.all(people.slice(i,i+8).map(async p=>{
+   const key=dept+'_'+p.personId;
+   const [record,cases]=await Promise.all([
+    db.collection(SPECIALTY_RESTRICTION_COLLECTION).doc(key).get(),
+    db.collection('bpd_cases').doc(key).collection('entries')
+     .where('type','==','sanctie').limit(501).get()
+   ]);
+   if(cases.size>=501)throw Error('FOCUS: sanctiehistoriek onvolledig');
+   const data=record.data()||{};
+   if(record.exists&&(data.dept!==dept||data.discordId!==p.personId||
+      !data.restrictions||typeof data.restrictions!=='object'))
+    throw Error('FOCUS: beperkingsidentiteit ongeldig');
+   const sanctions=cases.docs.map(x=>x.data());
+   if(sanctions.some(x=>x?.dept!==dept||x?.subjectDiscordId!==p.personId))
+    throw Error('FOCUS: sanctie-identiteit ongeldig');
+   let trainings=[];
+   if(sanctions.some(x=>isSivTrainingSanction(x)&&x.eventDate<=today&&x.endDate>=today)){
+    const rows=await db.collection('bpd_training').doc(key).collection('records')
+      .orderBy('createdAt','desc').limit(151).get();
+    if(rows.size>=151)throw Error('FOCUS: opleidingshistoriek onvolledig');
+    trainings=rows.docs.map(x=>x.data());
+   }
+   out.set(p.personId,focusRestrictionKeys({stored:data.restrictions||{},sanctions,trainings},today));
+  }));
+ }
+ return out;
+}
+export function installFocusRosterRoutes(app,{
+ getSnapshot,dbFactory=getFirestore,env=process.env,now=()=>new Date(),
+ isHttps=req=>https(req,env),loadRestrictions=readRestrictions,
+ log=event=>console.info('FOCUS_ROSTER',JSON.stringify(event))
+}={}){
+ const limits=new Map();
+ let inflight=null;
+ // Only one concurrent snapshot computation per server, no stale cache.
+ async function roster(dept){
+  if(inflight)return inflight;
+  inflight=(async()=>{
+   const snapshot=await getSnapshot();
+   const people=focusPersonnel(snapshot,dept);
+   const at=now();
+   const restrictions=await loadRestrictions(dbFactory(),dept,people,at);
+   const personnel=people.map(p=>{
+    if(!restrictions.has(p.personId))throw Error('FOCUS: ontbrekende beperkingscontrole');
+    return focusRow(p,restrictions.get(p.personId));
+   });
+   return {dept,generatedAt:at.toISOString(),personnel};
+  })().finally(()=>{inflight=null});
+  return inflight;
+ }
+ app.all('/api/fivem/roster',async(req,res)=>{
+  res.set('Cache-Control','no-store');
+  for(const header of ['Access-Control-Allow-Origin','Access-Control-Allow-Credentials',
+    'Access-Control-Allow-Headers','Access-Control-Allow-Methods'])res.removeHeader(header);
+  const event={at:now().toISOString(),ip:peer(req),status:null,count:null};
+  let authenticated=false;
+  res.once('finish',()=>{
+   event.status=res.statusCode;
+   if(authenticated){
+    state.lastReceivedAt=event.at;state.lastCode=event.status;state.lastCount=event.count;
+    if(event.status===200)state.lastSuccessAt=event.at;
+   }
+   // Never log a header, token, body, raw query, name or Discord ID.
+   try{log(event)}catch{}
+  });
+  const fail=(status,error)=>res.status(status).json({error});
+  if(req.method!=='GET'){res.set('Allow','GET');return fail(405,'Alleen GET toegestaan');}
+  if(!isHttps(req))return fail(403,'HTTPS vereist');
+  if(req.get('Origin')||req.get('Sec-Fetch-Site'))return fail(403,'Geen browser-toegang');
+  if(!ready(env))return fail(503,'FOCUS-koppeling nog niet beschikbaar');
+  const supplied=req.get('X-FOCUS-Key');
+  if(!validKey(supplied))return fail(401,'Ongeldige sleutel');
+  const current=eq(supplied,env.FOCUS_API_KEY),
+    old=validKey(env.FOCUS_API_KEY_OLD)&&eq(supplied,env.FOCUS_API_KEY_OLD);
+  if(!current&&!old)return fail(401,'Ongeldige sleutel');
+  authenticated=true;
+  const time=now().getTime(),fingerprint=hash(supplied).toString('hex');
+  for(const [k,v] of limits)if(time-v.start>=60000)limits.delete(k);
+  let window=limits.get(fingerprint);
+  if(!window){window={start:time,count:0};limits.set(fingerprint,window);}
+  if(++window.count>60){res.set('Retry-After',String(Math.max(1,Math.ceil((60000-time+window.start)/1000))));
+   return fail(429,'Te veel aanvragen');}
+  const dept=req.query.dept===undefined?'politie':req.query.dept;
+  if(typeof dept!=='string'||!DEPTS.has(dept))return fail(404,'Onbekende dienst');
+  // Other service grade mappings require separate validation before export.
+  if(dept!=='politie')return fail(404,'Onbekende dienst');
+  if(Object.keys(req.query).some(k=>k!=='dept'))return fail(400,'Ongeldige aanvraag');
+  try{
+   const result=await roster(dept);event.count=result.personnel.length;
+   return res.json(result);
+  }catch{return fail(503,'Personeelsgegevens tijdelijk niet betrouwbaar beschikbaar');}
+ });
+}
