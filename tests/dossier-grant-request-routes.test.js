@@ -31,7 +31,8 @@ function mockDb(){
     const matches=[...docs.keys()].filter(k=>
      k.startsWith(path+'/')&&!k.slice(path.length+1).includes('/')).slice(0,max);
     return {size:matches.length,docs:matches.map(snapshot)};
-   }}};
+   }};
+   }};
  }
  return {docs,collection:makeCollection,async runTransaction(fn){
   return fn({
