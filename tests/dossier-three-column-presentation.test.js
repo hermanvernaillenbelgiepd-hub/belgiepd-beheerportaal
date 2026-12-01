@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 const file=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 test('referenced three-column stylesheet exists and is loaded after older dossier CSS',()=>{
  const html=file('public/personeelsbeheer.html'),css=file('public/dossier-three-column.css');
- const ref='/dossier-three-column.css?v=20261123-restored';
+ const ref='/dossier-three-column.css?v=20261201-specialties';
  assert.ok(html.includes(ref));
  assert.ok(html.indexOf('/bpd-dossier-shared.css')<html.indexOf(ref));
  assert.ok(html.indexOf('/dossier-identity-polish.css')<html.indexOf(ref));
