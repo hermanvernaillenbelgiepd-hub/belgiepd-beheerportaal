@@ -48,7 +48,8 @@ function safeReviewerApplication(data){
   interviewNotes:data.interviewNotes||null,
   quizSummary:data.quiz?.total?{total:data.quiz.total,
    correctCount:data.quiz.correctCount,version:data.quiz.version}:null,
-  quizChoices:data.quiz?.answers?publicApplicationQuestions(data.department).questions.map(q=>({
+  quizChoices:data.quiz?.answers?publicApplicationQuestions(data.department,
+   data.quiz.version==='2026-12-motard-v1'?'politie_motard':undefined).questions.map(q=>({
    question:q.prompt,answer:q.options.find(x=>x.value===data.quiz.answers[q.id])?.label||'—'
   })):null};
 }
@@ -162,7 +163,12 @@ export function installServiceApplicationRoutes(app,{
  // Only prompts/options are public: never publish answer keys or scores.
  app.get('/api/service-applications/questions',(req,res)=>{
   res.set('Cache-Control','no-store');
-  try{return res.json(publicApplicationQuestions(req.query?.department))}
+  try{
+   const dept=req.query?.department,track=req.query?.track;
+   if(track!==undefined&&(typeof track!=='string'||!trackForApplication(dept,track)))
+    return denied(res,400,'Ongeldige sollicitatiecategorie');
+   return res.json(publicApplicationQuestions(dept,track));
+  }
   catch{return denied(res,400,'Onbekende sollicitatiedienst')}
  });
  // Opening switches are independently audited operational decisions. They
@@ -248,7 +254,8 @@ export function installServiceApplicationRoutes(app,{
   let application,interactive;
   try{
    application=cleanServiceApplication(req.body);
-   interactive=cleanInteractiveApplication(req.body,application.department);
+   interactive=cleanInteractiveApplication(req.body,application.department,
+    trackForApplication(application.department,application.track)?.id);
   }catch(e){return denied(res,e.status||400,e.message)}
   const id=req.serviceApplicant.id,db=dbFactory();
   const track=trackForApplication(application.department,application.track);
