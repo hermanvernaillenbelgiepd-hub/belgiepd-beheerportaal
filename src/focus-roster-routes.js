@@ -1,7 +1,7 @@
 import {createHash,timingSafeEqual} from 'node:crypto';
 import {getFirestore} from 'firebase-admin/firestore';
 import {isIP} from 'node:net';
-import {focusPersonnel,focusRow,focusRestrictionKeys} from './focus-roster-policy.js';
+import {focusPersonnel,focusRow,focusRestrictionKeys,focusServiceRanks} from './focus-roster-policy.js';
 import {SPECIALTY_RESTRICTION_COLLECTION,restrictionToday} from './specialty-restriction-policy.js';
 import {isSivTrainingSanction} from './siv-training-restriction-policy.js';
 const DEPTS=new Set(['politie','brandweer','ambulance','depannage','burger']);
@@ -72,31 +72,33 @@ export function installFocusRosterRoutes(app,{
  log=event=>console.info('FOCUS_ROSTER',JSON.stringify(event))
 }={}){
  const limits=new Map();
- let inflight=null;
- // Only one concurrent snapshot computation per server, no stale cache.
- async function roster(dept){
-  if(inflight)return inflight;
-  inflight=(async()=>{
+ const inflight=new Map();
+ // Coalesce only identical department requests; never share another roster.
+ async function roster(dept,serviceRanks){
+  if(inflight.has(dept))return inflight.get(dept);
+  const pending=(async()=>{
    const snapshot=await getSnapshot();
    const people=focusPersonnel(snapshot,dept);
    const at=now();
    const restrictions=await loadRestrictions(dbFactory(),dept,people,at);
    const personnel=people.map(p=>{
     if(!restrictions.has(p.personId))throw Error('FOCUS: ontbrekende beperkingscontrole');
-    return focusRow(p,restrictions.get(p.personId));
+    return focusRow(p,restrictions.get(p.personId),serviceRanks);
    });
    return {dept,generatedAt:at.toISOString(),personnel};
-  })().finally(()=>{inflight=null});
-  return inflight;
+  })().finally(()=>{inflight.delete(dept)});
+  inflight.set(dept,pending);
+  return pending;
  }
  app.all('/api/fivem/roster',async(req,res)=>{
   res.set('Cache-Control','no-store');
   for(const header of ['Access-Control-Allow-Origin','Access-Control-Allow-Credentials',
     'Access-Control-Allow-Headers','Access-Control-Allow-Methods'])res.removeHeader(header);
-  const event={at:now().toISOString(),ip:peer(req),status:null,count:null};
+  const event={at:now().toISOString(),ip:peer(req),dept:null,status:null,count:null,durationMs:null};
+  const started=Date.now();
   let authenticated=false;
   res.once('finish',()=>{
-   event.status=res.statusCode;
+   event.status=res.statusCode;event.durationMs=Date.now()-started;
    if(authenticated){
     state.lastReceivedAt=event.at;state.lastCode=event.status;state.lastCount=event.count;
     if(event.status===200)state.lastSuccessAt=event.at;
@@ -123,11 +125,13 @@ export function installFocusRosterRoutes(app,{
    return fail(429,'Te veel aanvragen');}
   const dept=req.query.dept===undefined?'politie':req.query.dept;
   if(typeof dept!=='string'||!DEPTS.has(dept))return fail(404,'Onbekende dienst');
-  // Other service grade mappings require separate validation before export.
-  if(dept!=='politie')return fail(404,'Onbekende dienst');
+  event.dept=dept;
   if(Object.keys(req.query).some(k=>k!=='dept'))return fail(400,'Ongeldige aanvraag');
   try{
-   const result=await roster(dept);event.count=result.personnel.length;
+   // Leave the existing police contract untouched even with invalid optional configuration.
+   const ranks=dept==='politie'?null:focusServiceRanks(env).get(dept);
+   if(dept!=='politie'&&!ranks)return fail(404,'Onbekende dienst');
+   const result=await roster(dept,ranks);event.count=result.personnel.length;
    return res.json(result);
   }catch{return fail(503,'Personeelsgegevens tijdelijk niet betrouwbaar beschikbaar');}
  });
