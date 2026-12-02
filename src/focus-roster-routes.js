@@ -5,6 +5,20 @@ import {focusPersonnel,focusRow,focusRestrictionKeys} from './focus-roster-polic
 import {SPECIALTY_RESTRICTION_COLLECTION,restrictionToday} from './specialty-restriction-policy.js';
 import {isSivTrainingSanction} from './siv-training-restriction-policy.js';
 const DEPTS=new Set(['politie','brandweer','ambulance','depannage','burger']);
+// Additional services require an explicit, confirmed Qbox/FOCUS rank mapping.
+function serviceRankCodes(env,dept){
+ if(dept==='politie')return null;
+ try{
+  const config=JSON.parse(env.FOCUS_SERVICE_RANK_CODES||'{}');
+  if(!config||typeof config!=='object'||Array.isArray(config)||!Object.hasOwn(config,dept))return null;
+  const mapping=config[dept];
+  if(!mapping||typeof mapping!=='object'||Array.isArray(mapping))return null;
+  const entries=Object.entries(mapping);
+  if(!entries.length||entries.some(([rank,code])=>!rank||rank!==rank.trim()||
+   typeof code!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(code)||code.toUpperCase()==='UNKNOWN'))return null;
+  return new Map(entries);
+ }catch{return null;}
+}
 const enabled=env=>env.FOCUS_ROSTER_ENABLED==='true';
 const validKey=v=>typeof v==='string'&&v.length>=32&&v.length<=512&&
  !/^(?:CHANGE_ME|PLACEHOLDER|YOUR_|JOUW_)/i.test(v)&&!/[\s\x00-\x1f]/.test(v);
@@ -72,31 +86,39 @@ export function installFocusRosterRoutes(app,{
  log=event=>console.info('FOCUS_ROSTER',JSON.stringify(event))
 }={}){
  const limits=new Map();
- let inflight=null;
- // Only one concurrent snapshot computation per server, no stale cache.
- async function roster(dept){
-  if(inflight)return inflight;
-  inflight=(async()=>{
+ const inflight=new Map();
+ // Coalesce only requests for the same service; never mix service rosters.
+ async function roster(dept,rankCodes){
+  if(inflight.has(dept))return inflight.get(dept);
+  const pending=(async()=>{
    const snapshot=await getSnapshot();
    const people=focusPersonnel(snapshot,dept);
    const at=now();
    const restrictions=await loadRestrictions(dbFactory(),dept,people,at);
    const personnel=people.map(p=>{
     if(!restrictions.has(p.personId))throw Error('FOCUS: ontbrekende beperkingscontrole');
-    return focusRow(p,restrictions.get(p.personId));
+    const row=focusRow(p,restrictions.get(p.personId));
+    if(dept==='politie')return row;
+    const label=typeof p.rank==='string'?p.rank.trim():'';
+    const rank=rankCodes.get(label);
+    // Unknown or missing mappings must not trigger partial or guessed grade updates.
+    if(!rank)throw Error('FOCUS: onbevestigde dienstgraad');
+    return {...row,rank,rankDisplay:label.slice(0,120),series:null};
    });
    return {dept,generatedAt:at.toISOString(),personnel};
-  })().finally(()=>{inflight=null});
-  return inflight;
+  })().finally(()=>{inflight.delete(dept)});
+  inflight.set(dept,pending);
+  return pending;
  }
  app.all('/api/fivem/roster',async(req,res)=>{
   res.set('Cache-Control','no-store');
   for(const header of ['Access-Control-Allow-Origin','Access-Control-Allow-Credentials',
     'Access-Control-Allow-Headers','Access-Control-Allow-Methods'])res.removeHeader(header);
-  const event={at:now().toISOString(),ip:peer(req),status:null,count:null};
+  const started=Date.now();
+  const event={at:now().toISOString(),ip:peer(req),dept:null,status:null,count:null,durationMs:null};
   let authenticated=false;
   res.once('finish',()=>{
-   event.status=res.statusCode;
+   event.status=res.statusCode;event.durationMs=Date.now()-started;
    if(authenticated){
     state.lastReceivedAt=event.at;state.lastCode=event.status;state.lastCount=event.count;
     if(event.status===200)state.lastSuccessAt=event.at;
@@ -123,11 +145,14 @@ export function installFocusRosterRoutes(app,{
    return fail(429,'Te veel aanvragen');}
   const dept=req.query.dept===undefined?'politie':req.query.dept;
   if(typeof dept!=='string'||!DEPTS.has(dept))return fail(404,'Onbekende dienst');
-  // Other service grade mappings require separate validation before export.
-  if(dept!=='politie')return fail(404,'Onbekende dienst');
+  event.dept=dept;
+  // Keep the existing police API unchanged. Other services are opt-in only
+  // once the FOCUS administrator has confirmed their exact rank mappings.
+  const rankCodes=serviceRankCodes(env,dept);
+  if(dept!=='politie'&&!rankCodes)return fail(404,'Onbekende dienst');
   if(Object.keys(req.query).some(k=>k!=='dept'))return fail(400,'Ongeldige aanvraag');
   try{
-   const result=await roster(dept);event.count=result.personnel.length;
+   const result=await roster(dept,rankCodes);event.count=result.personnel.length;
    return res.json(result);
   }catch{return fail(503,'Personeelsgegevens tijdelijk niet betrouwbaar beschikbaar');}
  });
