@@ -109,6 +109,7 @@ html[data-bpd-theme="light"] .status{color:#204668;background:#e9f1fa}
 <div class="metric"><small>Afgewezen</small><strong id="countRejected">0</strong></div>
 </div>
 <p id="permission" class="status"></p>
+<p id="motorLifecycleLink" hidden><a href="/opleidingscentrum.html?pane=register#motorRosterPanel">MOTARD · Specialisatiebeheer (leden en ontslag)</a></p>
 <p id="matchSummary" role="status" aria-live="polite"></p>
 <div id="cases" class="cases"></div>
 <button class="action secondary" id="moreCases" type="button" hidden>Meer tonen</button>
@@ -467,6 +468,7 @@ async function load(){
    canDecide?'Je kunt beslissen over sollicitaties van deze hulpdienst. Een aanvaarding stelt niemand automatisch aan.':
    'Inzage alleen. Beoordelingen zijn voorbehouden aan geverifieerde dienstleiding.';
   $('overview').hidden=false;
+  $('motorLifecycleLink').hidden=!(dept==='politie'&&(canOverride||instructorTrack==='politie_motard'));
   feedback(data.exactSearch===true?
    'Zoekresultaat voor het volledige Discord-ID: '+rows.length+' dossier(s).':
    rows.length+' dossiers voor deze hulpdienst'+(limited?' · resultaat begrensd tot 100':'')+'.');
