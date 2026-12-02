@@ -404,7 +404,7 @@ function renderServiceWorkflow(){
   }
   if(item.status==='accepted'){
    const next=document.createElement('p');
-   next.textContent='Aanvaard is nog geen aanstelling: bevoegde leiding regelt afzonderlijk de personeelsregistratie en eventuele stage en basisopleidingen.';
+   next.textContent=item.stageIntegrated===true?'Bij de aanvaarding werd de MOTARD-stage geregistreerd. Volg de actuele status in Mijn opleidingstraject en je personeelsfiche. Discord-rollen worden nog afzonderlijk beheerd.':'Aanvaard is nog geen aanstelling: bevoegde leiding regelt afzonderlijk de personeelsregistratie en eventuele stage en basisopleidingen.';
    card.append(next);
   }
   if(['rejected','withdrawn'].includes(item.status)){
