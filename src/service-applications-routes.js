@@ -14,6 +14,7 @@ import {APPLICATION_TRACKS,APPLICATION_DEPARTMENTS,APPLICATION_OPENINGS_COLLECTI
 import {verifiedDiscordIdentity,USER_COLLECTION} from './user-access.js';
 import {verifyGuildAuthorizationRoles} from './discord-guild-authorization.js';
 import {MOTOR_INSTRUCTOR_DISCORD_ID} from './motor-instructor-roster-policy.js';
+import {applicationStageEnabled,syncApplicationStage} from './application-stage-policy.js';
 import {
  SERVICE_APPLICATION_DEPARTMENTS,SERVICE_APPLICATION_COLLECTION,
  SERVICE_EVIDENCE_COLLECTION,serviceApplicationsReady,serviceEvidenceIngestReady,
@@ -409,6 +410,10 @@ export function installServiceApplicationRoutes(app,{
        interviewChannel:decision.interviewChannel||null
       }:{}),
       ...(internal?{interviewNotes:decision.reason}:{})};
+     const stageChanged=applicationStageEnabled(env)&&track.id==='politie_motard'?
+      await syncApplicationStage(tx,{db,env,track,discordId,previousStatus:old.status,nextStatus:status,
+       actor:req.bpd,roster:req.serviceReviewer.roster,key:ref.id,at,verifyRoles:verifyInstructorRoles}):false;
+     if(stageChanged)updated.stageIntegrated=true;
      tx.update(ref,updated);
      tx.create(ref.collection('audit').doc(),{action:decision.action,
       by:req.bpd.discordId,at,reason:decision.reason,from:old.status,to:status,
@@ -417,7 +422,7 @@ export function installServiceApplicationRoutes(app,{
        interviewChannel:decision.interviewChannel||null
       }:{}),
       personnelRightsChanged:false,personnelCreated:false,discordRolesChanged:false});
-     return {department:dept,track:track.id,status,revision:updated.revision};
+     return {department:dept,track:track.id,status,revision:updated.revision,stageChanged};
     });
     return res.json({...result,personnelCreated:false,discordRolesChanged:false});
    }catch(e){return denied(res,e.status||503,e.status?e.message:'Beoordeling kon niet worden opgeslagen')}
@@ -459,6 +464,10 @@ export function installServiceApplicationRoutes(app,{
      const updated={status:body.targetStatus,revision:before.revision+1,
       updatedAt:at,decisionReason:body.reason.trim(),decidedBy:req.bpd.discordId,
       overriddenAt:at,overriddenBy:req.bpd.discordId};
+     const stageChanged=(applicationStageEnabled(env)||before.stageIntegrated===true)&&track.id==='politie_motard'?
+      await syncApplicationStage(tx,{db,env,track,discordId,previousStatus:before.status,nextStatus:body.targetStatus,
+       actor:req.bpd,roster:req.serviceReviewer.roster,key:ref.id,at,verifyRoles:verifyInstructorRoles}):false;
+     if(stageChanged)updated.stageIntegrated=body.targetStatus==='accepted';
      tx.update(ref,updated);
      tx.create(ref.collection('audit').doc(),{
       action:'override',by:req.bpd.discordId,at,reason:body.reason.trim(),
@@ -469,7 +478,7 @@ export function installServiceApplicationRoutes(app,{
       personnelRightsChanged:false,personnelCreated:false,
       discordRolesChanged:false});
      return {department:track.department,track:track.id,status:body.targetStatus,
-      revision:updated.revision,overridden:true,
+      revision:updated.revision,overridden:true,stageChanged,
       personnelCreated:false,discordRolesChanged:false};
     });
     return res.json(result);
