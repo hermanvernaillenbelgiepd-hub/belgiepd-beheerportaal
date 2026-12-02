@@ -89,10 +89,10 @@ main .row h2{margin:0}
  <p>Voor gemachtigde leiding, instructeurs, Middenkader, Officierenkader en Korpsleiding binnen hun eigen hulpdienst.</p>
  <section class="card" id="inboxPanel" hidden><div class="row"><h2>Te behandelen aanvragen</h2><button class="secondary" id="reload" type="button">Vernieuwen</button></div><div id="inbox"></div></section>
  <section class="card" id="motorRosterPanel" hidden>
-  <div class="row"><h2>MOTARD · leden volgens Discord</h2>
+  <div class="row"><h2>MOTARD · Specialisatiebeheer</h2>
     <button class="secondary" type="button" id="motorRosterRefresh">Vernieuwen</button></div>
   <p>Automatisch samengesteld uit geverifieerde MOTARD-rollen van leden met een politiepersoneelsfiche.
-    Geen automatische opleidingen, aanstellingen of bevoegdheden.</p>
+    Geen automatische opleidingen, aanstellingen of bevoegdheden. Een geregistreerd ontslag beëindigt alleen MOTARD in het portaal; de bijhorende Discord-rollen moeten afzonderlijk worden verwijderd.</p>
   <p><a href="/sollicitatiebeheer.html?track=politie_motard">MOTARD-sollicitaties behandelen</a></p>
   <p id="motorRosterSummary" class="status" role="status"></p>
   <div id="motorRosterEntries"></div>
@@ -173,6 +173,14 @@ async function loadMotorRoster(){
        ' (handmatige registratie blijft leidend)');
      item.append(note);
    }
+   if(data.lifecycleEnabled===true&&person.canExit===true){
+    const actions=el('div','');actions.className='row';
+    for(const [kind,label] of [['voluntary','Ontslag op eigen verzoek'],['dismissed','Ontslaan uit MOTARD']]){
+     const button=el('button',label);button.type='button';button.className='secondary';
+     button.onclick=()=>void recordMotorExit(person,kind,button);actions.append(button);
+    }
+    item.append(actions);
+   }
    list.append(item);
   }
   $('motorRosterSummary').textContent=data.count+' gekoppelde leden · '+
@@ -185,6 +193,22 @@ async function loadMotorRoster(){
   // Unauthorized users do not see a role-based member directory.
   return false;
  }
+}
+async function recordMotorExit(person,kind,button){
+ const label=kind==='voluntary'?'Ontslag op eigen verzoek':'Ontslaan uit MOTARD';
+ const endpoint='/api/training-specialty/motard/roster/'+encodeURIComponent(person.discordId)+'/exit';
+ button.disabled=true;
+ try{
+  const state=await api(endpoint);
+  const reason=prompt(label+' · '+person.name+' · motivering (15–450 tekens)');
+  if(reason===null)return;
+  if(reason.trim().length<15||reason.trim().length>450)throw Error('Motivering vereist (15–450 tekens).');
+  if(!confirm(label+' voor '+person.name+'? Alleen MOTARD wordt op NEE gezet. De politieaanstelling en andere specialisaties blijven behouden. Discord-rollen moeten afzonderlijk worden verwijderd.'))return;
+  await api(endpoint,{kind,reason:reason.trim(),expectedRevision:state.revision});
+  await loadMotorRoster();
+  $('motorRosterSummary').textContent+=' · Ontslag geregistreerd. Verwijder de MOTARD-rollen afzonderlijk.';
+ }catch(error){$('motorRosterSummary').textContent=error.message}
+ finally{button.disabled=false}
 }
 $('motorRosterRefresh').onclick=()=>void loadMotorRoster();
 function options(select,items){select.replaceChildren(...items.map(v=>new Option(v.label,v.value)))}
