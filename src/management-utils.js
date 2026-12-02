@@ -76,7 +76,9 @@ export const mayWriteManagement = (actor,dept,type) =>
     (!Array.isArray(actor?.dossierNativeDepartments)||actor.dossierNativeDepartments.includes(dept))&&
     MANAGEMENT_TYPES.includes(type) && (
     !['naamswijziging','personeelsbeweging','promotievoorstel'].includes(type) ||
-    HIGH_ROLES.includes(roleForDepartment(actor,dept))
+    HIGH_ROLES.includes(roleForDepartment(actor,dept)) ||
+    // Police Middenkader may submit a proposal, never execute a rank change.
+    (dept==='politie'&&type==='promotievoorstel'&&roleForDepartment(actor,dept)==='middenkader')
   ))
   )
 );

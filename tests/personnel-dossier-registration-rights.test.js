@@ -45,14 +45,26 @@ test('Sanctiemaatregelen blijven op server beperkt per politiegradering',()=>{
   assert.equal(canChooseSanction('officierenkader','Ontslag',10),false);
   assert.equal(canChooseSanction('korpsleiding','Ontslag met blacklisting',5),true);
 });
-test('Alle personeelsbewegingen en promotievoorstellen uitsluitend hoger kader',()=>{
-  for(const category of ['personeelsbeweging','naamswijziging','promotievoorstel']){
+test('Personeelsbewegingen en naamswijzigingen uitsluitend hoger kader',()=>{
+  for(const category of ['personeelsbeweging','naamswijziging']){
     assert.equal(mayWriteManagement(actor('middenkader'),'politie',category),false,category);
     assert.equal(mayWriteManagement(actor('officierenkader'),'politie',category),true,category);
     assert.equal(mayWriteManagement(actor('korpsleiding'),'politie',category),true,category);
   }
   assert.equal(mayWriteManagement(actor('middenkader'),'politie','notitie'),true);
   assert.equal(mayWriteManagement(actor('officierenkader'),'ambulance','personeelsbeweging'),false);
+});
+test('Politie promotievoorstel vanaf middenkader, zonder gedelegeerde of nevendienstrechten',()=>{
+  for(const role of ['middenkader','officierenkader','korpsleiding']){
+    assert.equal(mayWriteManagement(actor(role),'politie','promotievoorstel'),true,role);
+  }
+  for(const role of ['agentenkader','basiskader']){
+    assert.equal(mayWriteManagement(actor(role),'politie','promotievoorstel'),false,role);
+  }
+  const mid=actor('middenkader');
+  assert.equal(mayWriteManagement({...mid,dossierNativeDepartments:[]},'politie','promotievoorstel'),false);
+  assert.equal(mayWriteManagement({...mid,departments:['brandweer'],departmentRoles:{brandweer:'middenkader'},dossierNativeDepartments:['brandweer']},'brandweer','promotievoorstel'),false);
+  assert.equal(mayWriteManagement({...actor('basiskader'),dossierFullDepartments:['politie'],dossierAllowedDepartments:['politie'],dossierManageDepartments:['politie']},'politie','promotievoorstel'),false);
 });
 test('Opleiding vanuit centrale registratie: politie middenkader/hoger en instructeur',()=>{
   for(const role of ['middenkader','officierenkader','korpsleiding']){
