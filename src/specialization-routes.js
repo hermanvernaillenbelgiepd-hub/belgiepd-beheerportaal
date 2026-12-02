@@ -11,8 +11,10 @@ import {defaultSpecialtyRoleLinks,POLICE_PATCH_PRESET_VERSION} from './specialty
 import {verifiedRagoQualification,overlayVerifiedRagoItems} from './rago-qualification-display.js';
 import {verifyLiveSpecialtyRoles} from './specialty-live-discord-sync.js';
 import {getBelgiumPdDisplayRoles} from './bpd-discord-users-display.js';
-import {canViewMotorInstructorRoster,motorInstructorRosterFromRoles,MOTOR_INSTRUCTOR_DISCORD_ID}
+import {canViewMotorInstructorRoster,motorInstructorRosterFromRoles,MOTOR_INSTRUCTOR_DISCORD_ID,
+ motorExitEnabled,cleanMotorExit,motorExitCurrent,canManageMotorExit}
  from './motor-instructor-roster-policy.js';
+import {isCentralApplicationAuthority} from './application-tracks-policy.js';
 const error=(res,status,message)=>res.status(status).json({error:message});
 const failure=(code,message)=>Object.assign(new Error(message),{httpStatus:code});
 function handleError(res,e){
@@ -55,11 +57,97 @@ export function installSpecializationRoutes(app,{requireUser,getSnapshot}){
         source:'verified_belgiepd_discord_api',
         displayOnly:true,personnelCreated:false,
         qualificationsChanged:false,discordRolesChanged:false,
-        count:members.length,members
+        lifecycleEnabled:motorExitEnabled(process.env)&&actor.portalTechnicalMode!==true&&
+          (isCentralApplicationAuthority(actor)||live.verified===true&&live.status==='ok'&&
+            canViewMotorInstructorRoster(actor,live.roleIds)),
+        count:members.length,members:members.map(member=>({...member,
+          canExit:motorExitEnabled(process.env)&&canManageMotorExit(actor,
+            personnel.data.find(p=>p.dept==='politie'&&p.personId===member.discordId),
+            personnel.data,live,{verified:true,status:'ok',roleIds:roles.entries.get(member.discordId)},
+            {source:member.recordedSource,value:member.recordedStatus})
+        }))
       });
     }catch(e){return handleError(res,e)}
   });
 
+  // Independent of application openings; manage only the existing MOTARD ledger.
+  // This separately gated pilot never edits the police personnel record or roles.
+  async function motorExitContext(req){
+    const actor=req.bpd;
+    if(!motorExitEnabled(process.env))throw failure(503,'MOTARD-uitstroom is nog niet geactiveerd');
+    const id=req.params.discordId;
+    if(!validPersonnelKey('politie',id))throw failure(400,'Ongeldige MOTARD-personeelsreferentie');
+    if(actor?.portalDeveloperReadOnly===true||actor?.portalTechnicalMode===true||
+       actor?.uid!=='discord:'+actor?.discordId||actor?.discordId===id)
+      throw failure(403,'Geen bevoegdheid voor deze MOTARD-wijziging');
+    const actorProof=await verifyLiveSpecialtyRoles(actor.discordId);
+    if(!canViewMotorInstructorRoster(actor,
+      actorProof.verified===true&&actorProof.status==='ok'?actorProof.roleIds:[]))
+      throw failure(403,'Alleen bevoegde MOTARD-instructeur of Politiekader');
+    const snapshot=await getSnapshot({forceRefresh:true});
+    if(snapshot?.stale||!Array.isArray(snapshot?.data))
+      throw failure(503,'Personeelsgegevens zijn momenteel niet actueel');
+    const matches=snapshot.data.filter(p=>p.dept==='politie'&&p.personId===id);
+    if(matches.length!==1)throw failure(403,'Geen beheerbare MOTARD-personeelsfiche');
+    const staff=matches[0];
+    const targetProof=await verifyLiveSpecialtyRoles(id);
+    if(targetProof.verified!==true||!['ok','not_in_guild'].includes(targetProof.status))
+      throw failure(503,'Discord-specialisatierollen zijn tijdelijk niet controleerbaar');
+    const db=getFirestore(),ref=db.collection(PERSONNEL_SPECIALIZATIONS_COLLECTION).doc('politie_'+id);
+    const entry=await ref.get();
+    const item=publicSpecializations(staff,entry.data()).items.find(x=>x.label==='Motor');
+    if(!canManageMotorExit(actor,staff,snapshot.data,actorProof,targetProof,item))
+      throw failure(403,'Geen bevoegdheid voor deze MOTARD-wijziging of lid reeds uitgetreden');
+    return {actor,staff,roster:snapshot.data,actorProof,targetProof,db,ref,
+      revision:publicSpecializations(staff,entry.data()).revision,
+      current:motorExitCurrent(item,targetProof.roleIds)};
+  }
+  app.get('/api/training-specialty/motard/roster/:discordId/exit',requireUser,async(req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    try{
+      const ctx=await motorExitContext(req);
+      return res.json({specialization:'MOTARD',status:ctx.current,revision:ctx.revision});
+    }catch(e){return handleError(res,e)}
+  });
+  app.post('/api/training-specialty/motard/roster/:discordId/exit',requireUser,async(req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    let proposal;
+    try{proposal=cleanMotorExit(req.body)}
+    catch(e){return error(res,400,e.message)}
+    try{
+      const {actor,staff,roster,actorProof,targetProof,db,ref}=await motorExitContext(req);
+      const revision=await db.runTransaction(async tx=>{
+        const entry=await tx.get(ref),data=entry.data()||{};
+        const state=publicSpecializations(staff,data);
+        if(state.revision!==proposal.expectedRevision)
+          throw failure(409,'De specialisatie is intussen gewijzigd. Vernieuw eerst.');
+        const item=state.items.find(x=>x.label==='Motor');
+        if(!canManageMotorExit(actor,staff,roster,actorProof,targetProof,item))
+          throw failure(403,'Geen bevoegdheid voor deze MOTARD-wijziging of lid reeds uitgetreden');
+        const previous=motorExitCurrent(item,targetProof.roleIds);
+        const values={...(data.values&&typeof data.values==='object'&&!Array.isArray(data.values)?data.values:{})};
+        values.Motor={value:'Nee',source:'manual'};
+        tx.set(ref,{dept:'politie',discordId:staff.personId,revision:state.revision+1,
+          values,updatedAt:FieldValue.serverTimestamp(),
+          updatedByUid:actor.uid,updatedByDiscordId:actor.discordId});
+        tx.create(ref.collection('audit').doc(),{
+          action:'specialization_changed',label:'Motor',previous,value:'Nee',
+          exitKind:proposal.kind,source:'manual',reason:proposal.reason,
+          revision:state.revision+1,actorUid:actor.uid,actorDiscordId:actor.discordId,
+          at:FieldValue.serverTimestamp()
+        });
+        tx.create(db.collection(PERSONNEL_ACTIVITY_COLLECTION).doc(),{
+          type:'specialization_changed',dept:'politie',discordId:staff.personId,
+          name:String(staff.name||'Personeelslid').slice(0,120),label:'Motor',
+          before:previous,after:'Nee',exitKind:proposal.kind,reason:proposal.reason,
+          actorDiscordId:actor.discordId,at:FieldValue.serverTimestamp()
+        });
+        return state.revision+1;
+      });
+      return res.json({saved:true,revision,specialization:'MOTARD',status:'Nee',
+        exitKind:proposal.kind,personnelStatusChanged:false,discordRoleChanged:false});
+    }catch(e){return handleError(res,e)}
+  });
   async function subject(req){
     const {dept,discordId}=req.params;
     if(!validPersonnelKey(dept,discordId))throw failure(400,'Ongeldige personeelsreferentie');

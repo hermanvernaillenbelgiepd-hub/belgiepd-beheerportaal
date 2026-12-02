@@ -227,6 +227,7 @@ app.use('/api/uniform-compositions',express.json({limit:'16kb',strict:true}));
 app.use('/api/visual-layers',express.json({limit:'4kb',strict:true}));
 app.use('/api/training',express.json({limit:'8kb',strict:true}));
 app.use('/api/training-requests',express.json({limit:'4kb',strict:true}));
+app.use('/api/training-specialty',express.json({limit:'4kb',strict:true}));
 app.use('/api/service-applications',express.json({limit:'8kb',strict:true}));
 app.use('/api/training-pathway',express.json({limit:'4kb',strict:true}));
 app.use('/api/training-planning',express.json({limit:'8kb',strict:true}));
@@ -623,6 +624,7 @@ async function requireUser(req,res,next){
       req.path.startsWith('/api/police-promotions/')||
       req.path.startsWith('/api/personnel-lifecycle/')||
       req.path.startsWith('/api/service-applications/')||
+      /^\/api\/training-specialty\/motard\/roster(?:\/\d{15,22}\/exit)?$/.test(req.path)||
       req.path.startsWith('/api/board/')||
       (req.path==='/api/dossier-grants/requests'||
        req.path.startsWith('/api/dossier-grants/requests/'));
