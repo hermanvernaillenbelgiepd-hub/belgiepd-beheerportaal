@@ -56,17 +56,20 @@ test('politie Officierenkader ziet alle bevoegde bestaande dossierregistraties',
   assert.ok(!choices.includes('case:opleiding'),'geen dubbele opleidingregistratie');
   assert.ok(!choices.includes('case:verlof'),'centraal verlof blijft enige route');
 });
-test('politie Middenkader heeft notities en ping, geen hogere-kaderacties',()=>{
+test('politie Middenkader kan promotievoorstellen indienen, geen effectieve personeelsbewegingen',()=>{
   const mid={...officer,role:'middenkader',
     departmentRoles:{politie:'middenkader'}};
   const types=MANAGEMENT_TYPES.filter(t=>mayWriteManagement(mid,'politie',t));
   const kinds=menu({types,formal:false,training:false,leave:false});
   for(const key of ['case:notitie','case:algemene_notitie',
-    'case:activiteit','case:inactiviteitsping','case:voordracht_ereteken'])
+    'case:activiteit','case:inactiviteitsping','case:voordracht_ereteken','case:promotievoorstel'])
     assert.ok(kinds.includes(key),key);
-  for(const key of ['case:promotievoorstel','case:naamswijziging',
-    'case:personeelsbeweging'])
+  for(const key of ['case:naamswijziging','case:personeelsbeweging'])
     assert.ok(!kinds.includes(key),key);
+  const fallback=menu({types,formal:false,training:false,leave:false,secondaryAvailable:false});
+  assert.ok(fallback.includes('case:promotievoorstel'));
+  assert.ok(!fallback.includes('case:personeelsbeweging'));
+  assert.ok(!fallback.includes('case:naamswijziging'));
 });
 test('de andere hulpdiensten krijgen geen extra operationele rechten uit het menu',()=>{
   const kinds=menu({dept:'depannage',
