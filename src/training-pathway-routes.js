@@ -79,6 +79,7 @@ export function installTrainingPathwayRoutes(app,{requireUser,getSnapshot}){
        const effective=effectivePathwayCourse(person,course,groupRules,individual);
        return {...publicPathwayCourse(course),
         ...pathwayProgress(person,effective,records,requests),
+        applicationRequired:effective.applicationRequired===true,
         individuallyRequired:effective.mandatory===true&&
           individual?.active===true&&individual.subjectDiscordId===person.personId,
         scopedRequired:groupRules.some(g=>groupRequirementApplies(person,course,g))};
