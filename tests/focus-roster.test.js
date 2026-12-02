@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import {once} from 'node:events';
 import {focusRankCode,focusPersonnel,focusRow,focusRestrictionKeys} from '../src/focus-roster-policy.js';
-import {installFocusRosterRoutes} from '../src/focus-roster-routes.js';
+import {installFocusRosterRoutes,focusIntegrationStatus} from '../src/focus-roster-routes.js';
 const id='111111111111111111',other='222222222222222222';
 const p={dept:'politie',personId:id,name:'Test agent',call:'419',
  rank:'Inspecteur van Politie (INP)',seriesRaw:'3',status:'Verlof',
@@ -119,4 +119,24 @@ test('Unconfirmed service mappings and missing ranks fail closed',async()=>{
    assert.equal((await api()).status,200);
   },{env:{FOCUS_ROSTER_ENABLED:'true',FOCUS_API_KEY:key,FOCUS_SERVICE_RANK_CODES:mapping},load:async()=>mixed});
  }
+});
+
+test('Integration status distinguishes configured, unconfigured and failed service calls',async()=>{
+ const now=Date.parse('2026-12-02T00:00:00Z');
+ const env={FOCUS_ROSTER_ENABLED:'true',FOCUS_API_KEY:key};
+ await withServer(async api=>{
+  assert.equal((await api()).status,200);
+  assert.equal((await api({path:'?dept=ambulance'})).status,404);
+  const summary=focusIntegrationStatus(env,now);
+  const police=summary.services.find(s=>s.dept==='politie');
+  const ambulance=summary.services.find(s=>s.dept==='ambulance');
+  assert.equal(summary.state,'connected');
+  assert.equal(police.state,'connected');assert.equal(police.lastCount,1);
+  assert.equal(ambulance.state,'disabled');assert.equal(ambulance.lastCode,404);
+  assert.equal(summary.services.length,5);
+  assert.doesNotMatch(JSON.stringify(summary),new RegExp(key+'|'+id));
+  const configured={...env,FOCUS_SERVICE_RANK_CODES:'{"ambulance":{"Verpleegkundige":"TEST_VPK"}}'};
+  assert.equal(focusIntegrationStatus(configured,now).services.find(s=>s.dept==='ambulance').state,'error');
+  assert.equal(focusIntegrationStatus(env,now+16*60000).services.find(s=>s.dept==='politie').state,'waiting');
+ },{env});
 });
