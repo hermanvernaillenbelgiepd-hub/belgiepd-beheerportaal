@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import {once} from 'node:events';
 import {focusRankCode,focusPersonnel,focusRow,focusRestrictionKeys} from '../src/focus-roster-policy.js';
-import {installFocusRosterRoutes} from '../src/focus-roster-routes.js';
+import {installFocusRosterRoutes,focusIntegrationStatus} from '../src/focus-roster-routes.js';
 const id='111111111111111111',other='222222222222222222';
 const p={dept:'politie',personId:id,name:'Test agent',call:'419',
  rank:'Inspecteur van Politie (INP)',seriesRaw:'3',status:'Verlof',
@@ -87,4 +87,56 @@ test('Disabled configuration or source errors never yield an empty successful li
   const a=await api();assert.equal(a.status,503);assert.equal(a.body.personnel,undefined);
  },{load:async()=>{throw Error('DB failed')}});
  await withServer(async api=>assert.equal((await api()).status,503),{load:async()=>({...snapshot,stale:true})});
+});
+
+test('Confirmed service mapping isolates simultaneous service requests and retains police codes',async()=>{
+ const ambulance={...p,dept:'ambulance',personId:other,rank:'Verpleegkundige',call:'AMB-12',specialties:[]};
+ const mixed={...snapshot,data:[p,ambulance]};
+ const env={FOCUS_ROSTER_ENABLED:'true',FOCUS_API_KEY:key,FOCUS_SERVICE_RANK_CODES:JSON.stringify({ambulance:{Verpleegkundige:'TEST_VPK'}})};
+ let reads=0;
+ await withServer(async(api,events)=>{
+  const [police,ems,secondEms]=await Promise.all([api(),api({path:'?dept=ambulance'}),api({path:'?dept=ambulance'})]);
+  assert.equal(police.status,200);assert.equal(police.body.dept,'politie');
+  assert.equal(police.body.personnel.length,1);assert.equal(police.body.personnel[0].rank,'INP');
+  assert.equal(police.body.personnel[0].discordId,id);
+  for(const a of [ems,secondEms]){
+   assert.equal(a.status,200);assert.equal(a.body.dept,'ambulance');
+   assert.equal(a.body.personnel.length,1);assert.equal(a.body.personnel[0].discordId,other);
+   assert.equal(a.body.personnel[0].rank,'TEST_VPK');assert.equal(a.body.personnel[0].rankDisplay,'Verpleegkundige');
+   assert.equal(a.body.personnel[0].series,null);assert.equal(a.body.personnel[0].call,'AMB-12');
+  }
+  assert.equal(reads,2);
+  assert.ok(events.some(e=>e.dept==='ambulance'&&e.status===200&&typeof e.durationMs==='number'));
+  assert.equal((await api({path:'?dept=brandweer'})).status,404);
+ },{env,load:async()=>{reads++;await new Promise(resolve=>setTimeout(resolve,80));return mixed}});
+});
+test('Unconfirmed service mappings and missing ranks fail closed',async()=>{
+ const mixed={...snapshot,data:[p,{...p,dept:'ambulance',rank:'Onbekende functie'}]};
+ for(const [mapping,status] of [['{bad json',404],['{"ambulance":{"Onbekende functie":"UNKNOWN"}}',404],['{"ambulance":{"Verpleegkundige":"TEST_VPK"}}',503]]){
+  await withServer(async api=>{
+   const a=await api({path:'?dept=ambulance'});
+   assert.equal(a.status,status);assert.equal(a.body.personnel,undefined);
+   assert.equal((await api()).status,200);
+  },{env:{FOCUS_ROSTER_ENABLED:'true',FOCUS_API_KEY:key,FOCUS_SERVICE_RANK_CODES:mapping},load:async()=>mixed});
+ }
+});
+
+test('Integration status distinguishes configured, unconfigured and failed service calls',async()=>{
+ const now=Date.parse('2026-12-02T00:00:00Z');
+ const env={FOCUS_ROSTER_ENABLED:'true',FOCUS_API_KEY:key};
+ await withServer(async api=>{
+  assert.equal((await api()).status,200);
+  assert.equal((await api({path:'?dept=ambulance'})).status,404);
+  const summary=focusIntegrationStatus(env,now);
+  const police=summary.services.find(s=>s.dept==='politie');
+  const ambulance=summary.services.find(s=>s.dept==='ambulance');
+  assert.equal(summary.state,'connected');
+  assert.equal(police.state,'connected');assert.equal(police.lastCount,1);
+  assert.equal(ambulance.state,'disabled');assert.equal(ambulance.lastCode,404);
+  assert.equal(summary.services.length,5);
+  assert.doesNotMatch(JSON.stringify(summary),new RegExp(key+'|'+id));
+  const configured={...env,FOCUS_SERVICE_RANK_CODES:'{"ambulance":{"Verpleegkundige":"TEST_VPK"}}'};
+  assert.equal(focusIntegrationStatus(configured,now).services.find(s=>s.dept==='ambulance').state,'error');
+  assert.equal(focusIntegrationStatus(env,now+16*60000).services.find(s=>s.dept==='politie').state,'waiting');
+ },{env});
 });
