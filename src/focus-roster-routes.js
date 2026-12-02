@@ -25,18 +25,32 @@ const validKey=v=>typeof v==='string'&&v.length>=32&&v.length<=512&&
 const hash=v=>createHash('sha256').update(v,'utf8').digest();
 const eq=(a,b)=>timingSafeEqual(hash(a),hash(b));
 const ready=env=>enabled(env)&&validKey(env.FOCUS_API_KEY);
-const state={lastReceivedAt:null,lastCode:null,lastCount:null,lastSuccessAt:null};
+const serviceStates=new Map();
+const serviceTitles={politie:'Politie',ambulance:'Ambulance',brandweer:'Brandweer',depannage:'Depannage',burger:'Burger'};
 export function focusIntegrationStatus(env=process.env,now=Date.now()){
- const active=ready(env),recent=state.lastSuccessAt&&now-Date.parse(state.lastSuccessAt)<=15*60000;
- const detail=!enabled(env)?'FOCUS-export uitgeschakeld.':
-  !validKey(env.FOCUS_API_KEY)?'Geheime sleutel ontbreekt of is ongeldig.':
-  state.lastCode===null?'Ingesteld; nog geen geauthenticeerde oproep ontvangen.':
-  'Laatste geauthenticeerde oproep: HTTP '+state.lastCode+
-   (state.lastCount===null?'':' · '+state.lastCount+' personeelsleden')+
-   '. Status sinds laatste serverstart.';
- return {id:'focus',title:'FOCUS · personeelsrooster',
-  state:!active?'disabled':state.lastCode!==null&&state.lastCode!==200?'error':recent?'connected':'waiting',
-  detail,lastReceivedAt:state.lastReceivedAt};
+ const active=ready(env);
+ const services=Object.keys(serviceTitles).map(dept=>{
+  const configured=dept==='politie'||Boolean(serviceRankCodes(env,dept));
+  const s=serviceStates.get(dept)||{};
+  const age=s.lastSuccessAt?now-Date.parse(s.lastSuccessAt):Infinity;
+  const state=!active||!configured?'disabled':s.lastCode!=null&&s.lastCode!==200?'error':
+   age>=0&&age<=15*60000?'connected':'waiting';
+  const detail=!active?'FOCUS niet actief':!configured?'Functiecodes niet ingesteld':
+   s.lastCode==null?'Nog geen geauthenticeerde oproep':
+   'HTTP '+s.lastCode+(s.lastCount==null?'':' · '+s.lastCount+' leden')+
+    (s.durationMs==null?'':' · '+s.durationMs+' ms')+
+    (state==='waiting'?' · geen recente synchronisatie':'');
+  return {dept,title:serviceTitles[dept],state,configured,detail,lastReceivedAt:s.lastReceivedAt??null,
+   lastSuccessAt:s.lastSuccessAt??null,lastCode:s.lastCode??null,lastCount:s.lastCount??null,durationMs:s.durationMs??null};
+ });
+ const enabledServices=services.filter(s=>s.configured&&active);
+ const status=!active?'disabled':enabledServices.some(s=>s.state==='error')?'error':
+  enabledServices.every(s=>s.state==='connected')?'connected':'waiting';
+ const lastReceivedAt=enabledServices.map(s=>s.lastReceivedAt).filter(Boolean).sort().at(-1)??null;
+ const detail=(!enabled(env)?'FOCUS-export uitgeschakeld. ':
+  !validKey(env.FOCUS_API_KEY)?'Geheime sleutel ontbreekt of is ongeldig. ':'')+
+  services.map(s=>s.title+': '+s.detail).join(' | ')+'. Status sinds laatste serverstart.';
+ return {id:'focus',title:'FOCUS · personeelsrooster',state:status,detail,lastReceivedAt,services};
 }
 function https(req,env){
  // Render terminates TLS at its ingress. Only trust its forwarded-proto
@@ -119,9 +133,13 @@ export function installFocusRosterRoutes(app,{
   let authenticated=false;
   res.once('finish',()=>{
    event.status=res.statusCode;event.durationMs=Date.now()-started;
-   if(authenticated){
-    state.lastReceivedAt=event.at;state.lastCode=event.status;state.lastCount=event.count;
-    if(event.status===200)state.lastSuccessAt=event.at;
+   if(authenticated&&event.dept){
+    const previous=serviceStates.get(event.dept)||{};
+    // Late completions must not overwrite a newer recorded request.
+    if(!previous.lastReceivedAt||event.at>=previous.lastReceivedAt){
+     serviceStates.set(event.dept,{lastReceivedAt:event.at,lastCode:event.status,lastCount:event.count,
+      durationMs:event.durationMs,lastSuccessAt:event.status===200?event.at:previous.lastSuccessAt});
+    }
    }
    // Never log a header, token, body, raw query, name or Discord ID.
    try{log(event)}catch{}
@@ -137,15 +155,15 @@ export function installFocusRosterRoutes(app,{
     old=validKey(env.FOCUS_API_KEY_OLD)&&eq(supplied,env.FOCUS_API_KEY_OLD);
   if(!current&&!old)return fail(401,'Ongeldige sleutel');
   authenticated=true;
+  const dept=req.query.dept===undefined?'politie':req.query.dept;
+  if(typeof dept==='string'&&DEPTS.has(dept))event.dept=dept;
   const time=now().getTime(),fingerprint=hash(supplied).toString('hex');
   for(const [k,v] of limits)if(time-v.start>=60000)limits.delete(k);
   let window=limits.get(fingerprint);
   if(!window){window={start:time,count:0};limits.set(fingerprint,window);}
   if(++window.count>60){res.set('Retry-After',String(Math.max(1,Math.ceil((60000-time+window.start)/1000))));
    return fail(429,'Te veel aanvragen');}
-  const dept=req.query.dept===undefined?'politie':req.query.dept;
-  if(typeof dept!=='string'||!DEPTS.has(dept))return fail(404,'Onbekende dienst');
-  event.dept=dept;
+  if(!event.dept)return fail(404,'Onbekende dienst');
   // Keep the existing police API unchanged. Other services are opt-in only
   // once the FOCUS administrator has confirmed their exact rank mappings.
   const rankCodes=serviceRankCodes(env,dept);
