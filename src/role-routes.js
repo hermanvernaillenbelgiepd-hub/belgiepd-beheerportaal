@@ -15,7 +15,7 @@ import {brusselsEventDate} from './personnel-event-date.js';
 import {isTrainingResult} from './training-result-policy.js';
 import {qualificationSpecialty,trainingSpecialtyCandidate} from '../public/training-course-catalog.js';
 import {PERSONNEL_SPECIALIZATIONS_COLLECTION,specialtyWritesEnabled} from './specialization-policy.js';
-import {applicationStageAt,trainingAfterAdmission,stageEntry} from './application-stage-policy.js';
+import {applicationStageAt,applicationStageEnabled,trainingAfterAdmission,stageEntry} from './application-stage-policy.js';
 import {MOTOR_INSTRUCTOR_DISCORD_ID} from './motor-instructor-roster-policy.js';
 import {verifyGuildAuthorizationRoles} from './discord-guild-authorization.js';
 import {COMPLETION_OVERVIEW_DEPARTMENTS,COMPLETION_OVERVIEW_BATCH,
@@ -341,7 +341,7 @@ export function installRoleRoutes(app,{getSnapshot,onSpecialtyChanged}={}){
       // independent completed qualification to an in-training badge.
       const admissionAt=department==='politie'&&candidate.label==='Motor'&&
         found?.applicationStage?.key==='politie_motard_'+discordId?applicationStageAt(found):null;
-      const admissionPass=Boolean(admissionAt&&found?.value==='Stage'&&
+      const admissionPass=Boolean(applicationStageEnabled(process.env)&&admissionAt&&found?.value==='Stage'&&
         candidate.value==='Ja'&&trainingAfterAdmission(prior,admissionAt));
       if(admissionPass){
         const proof=await verifyGuildAuthorizationRoles(actor.discordId);
@@ -353,7 +353,7 @@ export function installRoleRoutes(app,{getSnapshot,onSpecialtyChanged}={}){
              ['officierenkader','korpsleiding'].includes(rank)&&roleForDepartment(actor,'politie')===rank))
           throw Object.assign(Error('Een geverifieerde MOTARD-instructeur of bevoegd OK/KL moet deze stagekwalificatie bevestigen.'),{status:403});
       }
-      const protectedValue=found?.source==='manual'&&!admissionPass||
+      const protectedValue=Boolean(admissionAt&&!admissionPass)||found?.source==='manual'&&!admissionPass||
         found?.source==='training'&&found.value==='Ja'&&candidate.value==='Stage'&&
         found.trainingRecordId!==recordId;
       if(!protectedValue){
