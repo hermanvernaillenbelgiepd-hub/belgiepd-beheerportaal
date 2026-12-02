@@ -342,7 +342,7 @@ export function installRoleRoutes(app,{getSnapshot,onSpecialtyChanged}={}){
       const admissionAt=department==='politie'&&candidate.label==='Motor'&&
         found?.applicationStage?.key==='politie_motard_'+discordId?applicationStageAt(found):null;
       const admissionPass=Boolean(applicationStageEnabled(process.env)&&admissionAt&&found?.value==='Stage'&&
-        candidate.value==='Ja'&&trainingAfterAdmission(prior,admissionAt));
+        candidate.value==='Ja'&&prior?.subjectDiscordId===discordId&&trainingAfterAdmission(prior,admissionAt));
       if(admissionPass){
         const proof=await verifyGuildAuthorizationRoles(actor.discordId);
         const rank=roleSummary(proof.roleIds||[]).policeRank;
