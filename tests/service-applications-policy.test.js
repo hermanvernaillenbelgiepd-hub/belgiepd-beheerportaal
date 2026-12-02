@@ -166,3 +166,13 @@ test('Interview stages are manual, reversible and subject to documented revision
   {action:'start_interview',expectedRevision:2,reason:'Gesprek wordt ingepland',interviewChannel:'<' }
  ])assert.throws(()=>cleanServiceDecision(payload));
 });
+
+test('The candidate can prepare motivation locally while actual submission stays gated',()=>{
+ const page=read('public/sollicitatiecentrum.html');
+ assert.doesNotMatch(page,/applicationMotivation'\)\.disabled\s*=/);
+ assert.match(page,/applicationSubmit'\)\.disabled=!canSubmit/);
+ assert.match(page,/workflow\.openings\?\.\[selectedTrack\]\?\.open!==true/);
+ assert.match(page,/quizBanks\[selectedTrack\]/);
+ assert.match(page,/quizAnswersByTrack\[selectedTrack\]/);
+ assert.match(page,/encodeURIComponent\(dept\)\+'\&track='\+encodeURIComponent\(key\)/);
+});

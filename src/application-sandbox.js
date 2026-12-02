@@ -44,7 +44,7 @@ export function runApplicationSandbox(body){
   throw bad('Kies een geldig testscenario met maximaal 20 stappen.');
  const scenario=cases[body.scenario];
  const willingness=scenario.willing!==false;
- const questions=publicApplicationQuestions('politie').questions;
+ const questions=publicApplicationQuestions('politie','politie_motard').questions;
  const answers=scenario.answers||['B','C','A','D','C','B','A','D'];
  const application={department:'politie',track:'politie_motard',applicantName:'Fictieve kandidaat – TEST',
   motivation:'Ik wil in dit testscenario de MOTARD-specialisatie volgen en alle nodige opleidingen afronden.',
@@ -54,7 +54,7 @@ export function runApplicationSandbox(body){
   expectations:'Opleiding en praktische begeleiding.',strengths:'Samenwerking en communicatie.',
   quizAnswers:Object.fromEntries(questions.map((q,i)=>[q.id,answers[i]]))};
  cleanServiceApplication(application);
- const data=cleanInteractiveApplication(application,'politie');
+ const data=cleanInteractiveApplication(application,'politie','politie_motard');
  const evidence={discordId:simulatedId,totalPlaySeconds:(scenario.hours??18)*3600,
   firstServerJoinAt:new Date(now.getTime()-(scenario.days??12)*86400000).toISOString(),verifiedAt:instant};
  const proof=evaluateSignedServiceEvidence(scenario.unverified?null:{...evidence,signature:signServiceEvidence(evidence,localSecret)},simulatedId,localSecret,now);

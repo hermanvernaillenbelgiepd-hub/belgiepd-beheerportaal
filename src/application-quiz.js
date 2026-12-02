@@ -74,21 +74,46 @@ const specific={
  'Ik negeer de feedback altijd.','Ik verlaat onmiddellijk de dienst.','Ik maak de opmerking openbaar zonder context.','Ik luister en bespreek welke verbetering zinvol is.'],'D']
  ]
 };
+// MOTARD pilot: four general questions and four distinct specialty questions.
+// Stable new IDs/version preserve the meaning of older stored police answers.
+const motard=[
+ ['m5','Voor je een dienstmotor in gebruik neemt, wat controleer je eerst?',[
+  'Alleen of de motor voldoende brandstof heeft.',
+  'Of het voertuig er netjes uitziet.',
+  'Of de motor technisch in orde is en je beschermingsuitrusting geschikt is.',
+  'Niets, de vorige bestuurder heeft de controles gedaan.'],'C'],
+ ['m6','Tijdens een MOTARD-opdracht verslechteren het wegdek en de zichtbaarheid. Wat doe je?',[
+  'Ik behoud dezelfde snelheid om vertraging te vermijden.',
+  'Ik pas mijn rijgedrag aan de omstandigheden aan en meld indien nodig de gewijzigde situatie.',
+  'Ik volg de andere motorrijder ongeacht de omstandigheden.',
+  'Ik gebruik de motor alleen nog met één hand.'],'B'],
+ ['m7','Je bent MOTARD-stagiair en krijgt een opdracht waarvoor je nog niet opgeleid bent. Wat doe je?',[
+  'Ik meld mijn opleidingsstatus en vraag begeleiding aan een bevoegde collega.',
+  'Ik voer de opdracht zelfstandig uit.',
+  'Ik zeg dat ik de opleiding al gevolgd heb.',
+  'Ik vraag een onbevoegde collega om toestemming.'],'A'],
+ ['m8','Na een MOTARD-opdracht merk je een defect aan de dienstmotor. Wat is de correcte aanpak?',[
+  'Ik zet de motor terug zonder iets te melden.',
+  'Ik laat de volgende collega het probleem ontdekken.',
+  'Ik verberg het defect zodat de motor beschikbaar blijft.',
+  'Ik meld het defect en gebruik de motor niet verder zolang veilig gebruik niet bevestigd is.'],'D']
+];
 const DEPTS=new Set(Object.keys(specific));
 const LABELS=['A','B','C','D'];
 const err=message=>Object.assign(Error(message),{status:400});
-function bank(department){
+const versionFor=(department,track)=>department==='politie'&&track==='politie_motard'?'2026-12-motard-v1':'2026-11-v1';
+function bank(department,track){
  if(!DEPTS.has(department))throw err('Onbekende sollicitatiedienst');
- return [...common,...specific[department]];
+ return [...common,...(versionFor(department,track)==='2026-12-motard-v1'?motard:specific[department])];
 }
-export function publicApplicationQuestions(department){
- return {department,version:'2026-11-v1',
-  questions:bank(department).map(([id,prompt,options])=>({
+export function publicApplicationQuestions(department,track){
+ return {department,version:versionFor(department,track),
+  questions:bank(department,track).map(([id,prompt,options])=>({
    id,prompt,options:options.map((label,i)=>({value:LABELS[i],label}))
   }))};
 }
-export function evaluateApplicationAnswers(department,answers){
- const questions=bank(department);
+export function evaluateApplicationAnswers(department,answers,track){
+ const questions=bank(department,track);
  if(!answers||typeof answers!=='object'||Array.isArray(answers)||
    Object.keys(answers).length!==questions.length)
   throw err('Beantwoord alle acht quizvragen');
@@ -100,7 +125,7 @@ export function evaluateApplicationAnswers(department,answers){
   cleaned[id]=value;
   if(value===correct)correctCount++;
  }
- return {version:'2026-11-v1',total:questions.length,correctCount,answers:cleaned};
+ return {version:versionFor(department,track),total:questions.length,correctCount,answers:cleaned};
 }
 const validText=(value,min,max,label)=>{
  if(typeof value!=='string'||value.trim().length<min||value.trim().length>max||
@@ -112,7 +137,7 @@ export function countIntroductionSentences(input){
  return input.trim().split(/(?<=[.!?])\s+|\n+/u)
   .filter(part=>part.trim().split(/\s+/).filter(Boolean).length>=3).length;
 }
-export function cleanInteractiveApplication(body,department){
+export function cleanInteractiveApplication(body,department,track){
  if(body?.trainingWilling!==true&&body?.trainingWilling!==false)
   throw err('Kies JA of NEE bij de verplichte opleidingsbereidheid');
  const level=body?.trainingWilling===false&&!body.experienceLevel?'not_provided':body?.experienceLevel;
@@ -121,7 +146,7 @@ export function cleanInteractiveApplication(body,department){
  // A candidate who explicitly refuses mandatory training should not need
  // to complete an irrelevant knowledge test before the refusal is logged.
  const quiz=body.trainingWilling===false?null:
-  evaluateApplicationAnswers(department,body.quizAnswers);
+  evaluateApplicationAnswers(department,body.quizAnswers,track);
  const full=body.trainingWilling===true;
  const age=full?body.applicantAge:null;
  if(full&&(!Number.isSafeInteger(age)||age<1||age>120))

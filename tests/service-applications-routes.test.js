@@ -66,7 +66,7 @@ async function withServer(options,run){
   // Existing submission-flow tests supply valid interactive answers by default.
   // Explicit trainingWilling values (including null) pass through unchanged.
   if(path==='submit'&&body?.department&&body.trainingWilling===undefined){
-   const questions=publicApplicationQuestions(body.department).questions;
+   const questions=publicApplicationQuestions(body.department,body.track).questions;
    body={applicantName:'Test Kandidaat',applicantAge:25,
     introduction:'Ik woon in België. Ik werk graag samen. Ik luister naar anderen. Ik wil nieuwe dingen leren. Ik neem verantwoordelijkheid.',
     followsYoungerLeader:true,respectsHierarchy:true,experienceLevel:'none',

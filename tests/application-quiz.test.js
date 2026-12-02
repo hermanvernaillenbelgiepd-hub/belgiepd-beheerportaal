@@ -73,3 +73,19 @@ test('Five-sentence presentation and age are validated; hierarchy answers are hu
  assert.equal(refused.introduction,'');
  assert.equal(refused.quiz,null);
 });
+
+test('MOTARD uses distinct specialty questions without reinterpreting historical Police results',()=>{
+ const original=publicApplicationQuestions('politie');
+ const selected=publicApplicationQuestions('politie','politie_motard');
+ assert.equal(original.version,'2026-11-v1');
+ assert.equal(selected.version,'2026-12-motard-v1');
+ assert.deepEqual(selected.questions.slice(0,4),original.questions.slice(0,4));
+ assert.deepEqual(selected.questions.slice(4).map(q=>q.id),['m5','m6','m7','m8']);
+ const oldAnswers=Object.fromEntries(original.questions.map(q=>[q.id,'A']));
+ const newAnswers=Object.fromEntries(selected.questions.map(q=>[q.id,'A']));
+ assert.throws(()=>evaluateApplicationAnswers('politie',oldAnswers,'politie_motard'));
+ assert.throws(()=>evaluateApplicationAnswers('politie',newAnswers));
+ assert.equal(evaluateApplicationAnswers('politie',newAnswers,'politie_motard').version,selected.version);
+ assert.equal(evaluateApplicationAnswers('politie',oldAnswers).version,original.version);
+ assert.equal(JSON.stringify(selected).includes('correctCount'),false);
+});
