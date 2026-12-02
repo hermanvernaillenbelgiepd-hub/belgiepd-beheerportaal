@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import {once} from 'node:events';
-import {focusRankCode,focusPersonnel,focusRow,focusRestrictionKeys} from '../src/focus-roster-policy.js';
+import {focusRankCode,focusPersonnel,focusRow,focusRestrictionKeys,focusServiceRanks} from '../src/focus-roster-policy.js';
 import {installFocusRosterRoutes} from '../src/focus-roster-routes.js';
 const id='111111111111111111',other='222222222222222222';
 const p={dept:'politie',personId:id,name:'Test agent',call:'419',
@@ -87,4 +87,48 @@ test('Disabled configuration or source errors never yield an empty successful li
   const a=await api();assert.equal(a.status,503);assert.equal(a.body.personnel,undefined);
  },{load:async()=>{throw Error('DB failed')}});
  await withServer(async api=>assert.equal((await api()).status,503),{load:async()=>({...snapshot,stale:true})});
+});
+
+test('Non-police grade mapping is explicit and never interprets police series',()=>{
+ const env={FOCUS_SERVICE_RANKS:JSON.stringify({ambulance:{Verpleegkundige:'VPK'}})};
+ const ranks=focusServiceRanks(env).get('ambulance');
+ const person={...p,dept:'ambulance',rank:'Verpleegkundige'};
+ assert.equal(focusRow(person,[],ranks).rank,'VPK');
+ assert.equal(focusRow(person,[],ranks).rankDisplay,'Verpleegkundige');
+ assert.equal(focusRow(person,[],ranks).series,null);
+ assert.equal(focusRow({...person,rank:'Inspecteur'},[],ranks).rank,'UNKNOWN');
+ assert.throws(()=>focusServiceRanks({FOCUS_SERVICE_RANKS:'{"politie":{"INP":"CP"}}'}));
+ assert.throws(()=>focusServiceRanks({FOCUS_SERVICE_RANKS:'{"ambulance":{}}'}));
+});
+test('Parallel requests are isolated per department, including dual-service identities',async()=>{
+ const maps={ambulance:{Verpleegkundige:'VPK'},brandweer:{Sergeant:'SGT'},depannage:{LSRA:'LSRA'},burger:{Burger:'BURGER'}};
+ const ranks={ambulance:'Verpleegkundige',brandweer:'Sergeant',depannage:'LSRA',burger:'Burger'};
+ const depts=Object.keys(maps);
+ const data=[p,...depts.map(dept=>({...p,dept,rank:ranks[dept],call:dept+'-1',specialties:[]}))];
+ const env={FOCUS_ROSTER_ENABLED:'true',FOCUS_API_KEY:key,FOCUS_SERVICE_RANKS:JSON.stringify(maps)};
+ await withServer(async(api,events)=>{
+  const all=['politie',...depts];
+  const responses=await Promise.all(all.map(dept=>api({path:'?dept='+dept})));
+  for(const [i,response] of responses.entries()){
+   const dept=all[i];assert.equal(response.status,200);assert.equal(response.body.dept,dept);
+   assert.equal(response.body.personnel.length,1);
+   const person=response.body.personnel[0];
+   assert.equal(person.discordId,id);
+   assert.equal(person.rank,dept==='politie'?'INP':maps[dept][ranks[dept]]);
+   assert.equal(person.call,dept==='politie'?'419':dept+'-1');
+   assert.equal(person.privateNote,undefined);
+   if(dept!=='politie')assert.equal(person.series,null);
+  }
+  assert.equal((await api({path:'?dept=ambulance',token:null})).status,401);
+  assert.equal((await api({path:'?dept=ambulance',method:'POST'})).status,405);
+  assert.equal((await api({path:'?dept=invalid'})).status,404);
+  assert.deepEqual(new Set(events.filter(e=>e.status===200).map(e=>e.dept)),new Set(all));
+  assert.ok(events.every(e=>typeof e.durationMs==='number'));
+ },{env,load:async()=>{await new Promise(r=>setTimeout(r,30));return {...snapshot,data}}});
+});
+test('Invalid optional service configuration fails closed without breaking police',async()=>{
+ await withServer(async api=>{
+  assert.equal((await api({path:'?dept=ambulance'})).status,503);
+  assert.equal((await api()).status,200);
+ },{env:{FOCUS_ROSTER_ENABLED:'true',FOCUS_API_KEY:key,FOCUS_SERVICE_RANKS:'invalid json'}});
 });
