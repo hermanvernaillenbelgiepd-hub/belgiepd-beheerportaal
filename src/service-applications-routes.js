@@ -299,7 +299,7 @@ export function installServiceApplicationRoutes(app,{
   try{
    await db.runTransaction(async tx=>{
     const snap=await tx.get(ref),data=snap.data();
-    if(!snap.exists||!['submitted','reviewing','interview'].includes(data?.status))
+    if(!snap.exists||!['submitted','reviewing','interview','conditional'].includes(data?.status))
      throw issue('Deze sollicitatie kan niet meer worden ingetrokken',409);
     tx.update(ref,{status:'withdrawn',revision:(data.revision||0)+1,updatedAt:at});
     tx.create(ref.collection('audit').doc(),{action:'withdrawn',by:id,at,
@@ -437,7 +437,7 @@ export function installServiceApplicationRoutes(app,{
    const body=req.body;
    if(!body||typeof body!=='object'||Array.isArray(body)||
       Object.keys(body).sort().join(',')!=='expectedRevision,reason,targetStatus'||
-      !['reviewing','interview','accepted','rejected'].includes(body.targetStatus)||
+      !['reviewing','interview','conditional','accepted','rejected'].includes(body.targetStatus)||
       !Number.isSafeInteger(body.expectedRevision)||body.expectedRevision<1||
       typeof body.reason!=='string'||body.reason.trim().length<20||
       body.reason.trim().length>1000||
@@ -453,7 +453,7 @@ export function installServiceApplicationRoutes(app,{
       throw issue('Sollicitatie niet gevonden',404);
      if(before.revision!==body.expectedRevision)
       throw issue('Sollicitatie intussen gewijzigd; vernieuw eerst het dossier',409);
-     if(!['reviewing','interview','accepted','rejected'].includes(before.status)||
+     if(!['reviewing','interview','conditional','accepted','rejected'].includes(before.status)||
         before.status===body.targetStatus)
       throw issue('Alleen een bestaande beslissing kan naar een andere status worden overruled',409);
      const updated={status:body.targetStatus,revision:before.revision+1,
