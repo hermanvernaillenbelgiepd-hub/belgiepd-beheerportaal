@@ -505,3 +505,52 @@ test('MOTARD instructor reviews only own specialization; role removal revokes ac
   assert.equal(db.docs.get('bpd_service_applications/politie_k9_'+id).status,'submitted');
  });
 });
+
+test('TESTMODUS is independent of real openings, restricted to verified police OK/KL and never persists',async()=>{
+ const db=mockDb();let reviewer={uid:'discord:'+officer,discordId:officer,role:'officierenkader',
+  departments:['politie'],departmentRoles:{politie:'officierenkader'},discordPoliceRank:'officierenkader'};
+ const opt=options({active:false,db,getActor:()=>reviewer});
+ // Any accidental database access must break the simulation test.
+ opt.dbFactory=()=>{throw Error('Sandbox must not access application storage')};
+ opt.getSnapshot=async()=>{throw Error('Sandbox must not use a personnel roster')};
+ const valid=reviewer;
+ await withServer(opt,async api=>{
+  let r=await api('test-mode');
+  assert.equal(r.status,200);assert.equal(r.data.simulation,true);
+  assert.equal(r.data.scenarios.length,11);
+  const simulate=(scenario,history=[])=>api('test-mode','POST',{scenario,history});
+  const step=action=>({action,reason:'Fictieve testbeslissing voor dit scenario.'});
+  for(const scenario of ['low_hours','low_days','unverified','closed','duplicate']){
+   r=await simulate(scenario);assert.equal(r.status,200);assert.equal(r.data.status,'blocked');
+   assert.equal(r.data.actions.length,0);assert.equal(r.data.persisted,false);
+  }
+  r=await simulate('no_training');assert.equal(r.data.status,'rejected');assert.equal(r.data.candidate.quizScore,null);
+  r=await simulate('low_quiz');assert.equal(r.data.status,'submitted');assert.ok(r.data.candidate.quizScore<4);
+  r=await simulate('hierarchy');assert.equal(r.data.status,'submitted');assert.equal(r.data.candidate.respectsHierarchy,false);
+  r=await simulate('regular',[step('start_review'),{...step('start_interview'),interviewAt:'2026-12-03T10:00:00Z',interviewChannel:'TEST'},step('complete_interview'),step('accept_conditional')]);
+  assert.equal(r.status,200);assert.equal(r.data.status,'conditional');assert.equal(r.data.projected.specialty,'Nee');
+  const accepted=[step('start_review'),step('accept_conditional'),step('accept')];
+  r=await simulate('regular',accepted);assert.equal(r.data.status,'accepted');assert.equal(r.data.projected.specialty,'Stage');
+  r=await simulate('regular',[...accepted,step('training_fail')]);assert.equal(r.data.projected.specialty,'Stage');
+  r=await simulate('regular',[...accepted,step('training_pass')]);assert.equal(r.data.projected.specialty,'Ja');
+  for(const exit of ['voluntary','dismissed']){
+   r=await simulate('regular',[...accepted,step('training_pass'),step(exit)]);
+   assert.equal(r.data.projected.specialty,'Nee');assert.equal(r.data.projected.pathway,'Afgesloten');
+  }
+  r=await simulate('regular',[...accepted,step('override_reject')]);assert.equal(r.data.status,'rejected');assert.equal(r.data.projected.specialty,'Nee');
+  r=await simulate('regular',[step('withdraw')]);assert.equal(r.data.status,'withdrawn');
+  for(const scenario of ['already_qualified','restricted']){
+   r=await simulate(scenario,[step('start_review'),step('accept')]);assert.equal(r.status,409);
+  }
+  r=await simulate('regular',[step('accept')]);assert.equal(r.status,409);
+  r=await api('test-mode','POST',{scenario:'regular',history:[],discordId:id});assert.equal(r.status,400);
+  for(const deniedActor of [leader,{...valid,discordPoliceRank:null},{...valid,portalTechnicalMode:true},{...valid,portalDeveloperReadOnly:true},{...valid,role:'middenkader',departmentRoles:{politie:'middenkader'}}]){
+   reviewer=deniedActor;
+   assert.equal((await api('test-mode')).status,403);
+   assert.equal((await simulate('regular')).status,403);
+  }
+  reviewer={...valid,role:'korpsleiding',departmentRoles:{politie:'korpsleiding'},discordPoliceRank:'korpsleiding'};
+  assert.equal((await api('test-mode')).status,200);
+ });
+ assert.equal(db.docs.size,0);
+});

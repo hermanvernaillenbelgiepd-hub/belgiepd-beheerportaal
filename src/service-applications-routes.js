@@ -15,6 +15,7 @@ import {verifiedDiscordIdentity,USER_COLLECTION} from './user-access.js';
 import {verifyGuildAuthorizationRoles} from './discord-guild-authorization.js';
 import {MOTOR_INSTRUCTOR_DISCORD_ID} from './motor-instructor-roster-policy.js';
 import {applicationStageEnabled,syncApplicationStage} from './application-stage-policy.js';
+import {sandboxScenarios,runApplicationSandbox} from './application-sandbox.js';
 import {
  SERVICE_APPLICATION_DEPARTMENTS,SERVICE_APPLICATION_COLLECTION,
  SERVICE_EVIDENCE_COLLECTION,serviceApplicationsReady,serviceEvidenceIngestReady,
@@ -145,6 +146,19 @@ export function installServiceApplicationRoutes(app,{
    canOverride:isCentralApplicationAuthority(actor)};
   next();
  }
+ // Test mode is independent of real application openings and FiveM availability.
+ // No Firestore factory or mutation is reachable from either sandbox handler.
+ function sandboxAuthority(req,res,next){
+  res.set('Cache-Control','private, no-store');
+  if(!isCentralApplicationAuthority(req.bpd))return denied(res,403,'TESTMODUS is uitsluitend voor geverifieerd Politie OK/KL');
+  return next();
+ }
+ app.get('/api/service-applications/test-mode',requireManager,sandboxAuthority,(_req,res)=>
+  res.json({simulation:true,persisted:false,scenarios:sandboxScenarios()}));
+ app.post('/api/service-applications/test-mode',requireManager,sandboxAuthority,(req,res)=>{
+  try{return res.json(runApplicationSandbox(req.body))}
+  catch(e){return denied(res,e.status||400,e.status?e.message:'Ongeldig testscenario')}
+ });
  // Only prompts/options are public: never publish answer keys or scores.
  app.get('/api/service-applications/questions',(req,res)=>{
   res.set('Cache-Control','no-store');
