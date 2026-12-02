@@ -88,3 +88,35 @@ test('Disabled configuration or source errors never yield an empty successful li
  },{load:async()=>{throw Error('DB failed')}});
  await withServer(async api=>assert.equal((await api()).status,503),{load:async()=>({...snapshot,stale:true})});
 });
+
+test('Confirmed service mapping isolates simultaneous service requests and retains police codes',async()=>{
+ const ambulance={...p,dept:'ambulance',personId:other,rank:'Verpleegkundige',call:'AMB-12',specialties:[]};
+ const mixed={...snapshot,data:[p,ambulance]};
+ const env={FOCUS_ROSTER_ENABLED:'true',FOCUS_API_KEY:key,FOCUS_SERVICE_RANK_CODES:JSON.stringify({ambulance:{Verpleegkundige:'TEST_VPK'}})};
+ let reads=0;
+ await withServer(async(api,events)=>{
+  const [police,ems,secondEms]=await Promise.all([api(),api({path:'?dept=ambulance'}),api({path:'?dept=ambulance'})]);
+  assert.equal(police.status,200);assert.equal(police.body.dept,'politie');
+  assert.equal(police.body.personnel.length,1);assert.equal(police.body.personnel[0].rank,'INP');
+  assert.equal(police.body.personnel[0].discordId,id);
+  for(const a of [ems,secondEms]){
+   assert.equal(a.status,200);assert.equal(a.body.dept,'ambulance');
+   assert.equal(a.body.personnel.length,1);assert.equal(a.body.personnel[0].discordId,other);
+   assert.equal(a.body.personnel[0].rank,'TEST_VPK');assert.equal(a.body.personnel[0].rankDisplay,'Verpleegkundige');
+   assert.equal(a.body.personnel[0].series,null);assert.equal(a.body.personnel[0].call,'AMB-12');
+  }
+  assert.equal(reads,2);
+  assert.ok(events.some(e=>e.dept==='ambulance'&&e.status===200&&typeof e.durationMs==='number'));
+  assert.equal((await api({path:'?dept=brandweer'})).status,404);
+ },{env,load:async()=>{reads++;await new Promise(resolve=>setTimeout(resolve,80));return mixed}});
+});
+test('Unconfirmed service mappings and missing ranks fail closed',async()=>{
+ const mixed={...snapshot,data:[p,{...p,dept:'ambulance',rank:'Onbekende functie'}]};
+ for(const [mapping,status] of [['{bad json',404],['{"ambulance":{"Onbekende functie":"UNKNOWN"}}',404],['{"ambulance":{"Verpleegkundige":"TEST_VPK"}}',503]]){
+  await withServer(async api=>{
+   const a=await api({path:'?dept=ambulance'});
+   assert.equal(a.status,status);assert.equal(a.body.personnel,undefined);
+   assert.equal((await api()).status,200);
+  },{env:{FOCUS_ROSTER_ENABLED:'true',FOCUS_API_KEY:key,FOCUS_SERVICE_RANK_CODES:mapping},load:async()=>mixed});
+ }
+});
