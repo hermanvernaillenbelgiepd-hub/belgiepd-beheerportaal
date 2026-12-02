@@ -421,7 +421,7 @@ export function installServiceApplicationRoutes(app,{
        interviewAt:decision.interviewAt||null,
        interviewChannel:decision.interviewChannel||null
       }:{}),
-      personnelRightsChanged:false,personnelCreated:false,discordRolesChanged:false});
+      personnelRightsChanged:false,personnelCreated:false,discordRolesChanged:false,stageChanged});
      return {department:dept,track:track.id,status,revision:updated.revision,stageChanged};
     });
     return res.json({...result,personnelCreated:false,discordRolesChanged:false});
@@ -466,15 +466,15 @@ export function installServiceApplicationRoutes(app,{
       overriddenAt:at,overriddenBy:req.bpd.discordId};
      const stageChanged=(applicationStageEnabled(env)||before.stageIntegrated===true)&&track.id==='politie_motard'?
       await syncApplicationStage(tx,{db,env,track,discordId,previousStatus:before.status,nextStatus:body.targetStatus,
-       actor:req.bpd,roster:req.serviceReviewer.roster,key:ref.id,at,verifyRoles:verifyInstructorRoles}):false;
-     if(stageChanged)updated.stageIntegrated=body.targetStatus==='accepted';
+       actor:req.bpd,roster:req.serviceReviewer.roster,key:ref.id,at,verifyRoles:verifyInstructorRoles,wasIntegrated:before.stageIntegrated===true}):false;
+     if(stageChanged||before.stageIntegrated===true&&body.targetStatus!=='accepted')updated.stageIntegrated=body.targetStatus==='accepted';
      tx.update(ref,updated);
      tx.create(ref.collection('audit').doc(),{
       action:'override',by:req.bpd.discordId,at,reason:body.reason.trim(),
       from:before.status,to:body.targetStatus,
       previousDecidedBy:before.decidedBy||null,
       previousReason:before.decisionReason||null,
-      previousRevision:before.revision,
+      previousRevision:before.revision,stageChanged,
       personnelRightsChanged:false,personnelCreated:false,
       discordRolesChanged:false});
      return {department:track.department,track:track.id,status:body.targetStatus,
