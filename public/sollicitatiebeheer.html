@@ -89,6 +89,7 @@ html[data-bpd-theme="light"] .status{color:#204668;background:#e9f1fa}
 <option value="submitted">Ingediend</option>
 <option value="reviewing">In behandeling</option>
 <option value="interview">Gespreksronde</option>
+<option value="conditional">Aanvaard onder voorbehoud</option>
 <option value="accepted">Aanvaard</option>
 <option value="rejected">Afgewezen</option>
 <option value="withdrawn">Ingetrokken</option>
@@ -103,6 +104,7 @@ html[data-bpd-theme="light"] .status{color:#204668;background:#e9f1fa}
 <div class="metric"><small>Nieuw</small><strong id="countSubmitted">0</strong></div>
 <div class="metric"><small>In behandeling</small><strong id="countReviewing">0</strong></div>
 <div class="metric"><small>Gespreksronde</small><strong id="countInterview">0</strong></div>
+<div class="metric"><small>Onder voorbehoud</small><strong id="countConditional">0</strong></div>
 <div class="metric"><small>Aanvaard</small><strong id="countAccepted">0</strong></div>
 <div class="metric"><small>Afgewezen</small><strong id="countRejected">0</strong></div>
 </div>
@@ -114,7 +116,7 @@ html[data-bpd-theme="light"] .status{color:#204668;background:#e9f1fa}
 </section></main>
 <script type="module">
 const $=id=>document.getElementById(id);
-const states={submitted:'Ingediend',reviewing:'In behandeling',interview:'Gespreksronde',accepted:'Aanvaard',
+const states={submitted:'Ingediend',reviewing:'In behandeling',interview:'Gespreksronde',conditional:'Aanvaard onder voorbehoud',accepted:'Aanvaard',
  rejected:'Afgewezen',withdrawn:'Ingetrokken'};
 const fmt=value=>typeof value==='string'&&Number.isFinite(Date.parse(value))?
  new Date(value).toLocaleString('nl-BE',{timeZone:'Europe/Brussels',
@@ -208,7 +210,7 @@ function render(){
   empty.textContent='Geen dossiers binnen deze selectie. Pas de filters aan of vernieuw.';
   list.append(empty);
  }
- for(const state of ['submitted','reviewing','interview','accepted','rejected'])
+ for(const state of ['submitted','reviewing','interview','conditional','accepted','rejected'])
   $('count'+state[0].toUpperCase()+state.slice(1)).textContent=
    String(rows.filter(x=>x.status===state).length);
  for(const item of filtered.slice(0,visibleCount)){
@@ -291,7 +293,7 @@ function render(){
   }
   if(item.decisionReason){
    const previous=document.createElement('small');
-   previous.textContent='Laatste beslissing: '+item.decisionReason;card.append(previous);
+   previous.textContent=(item.status==='conditional'?'Voorwaarden en motivering: ':'Laatste beslissing: ')+item.decisionReason;card.append(previous);
   }
   const actions=document.createElement('div');actions.className='actions';
   const history=document.createElement('button');
@@ -303,10 +305,12 @@ function render(){
     ['start_review','In behandeling nemen'],['reject','Afwijzen']
    ]:item.status==='reviewing'?[
     ['start_interview','Gespreksronde plannen'],
-    ['accept','Aanvaarden'],['reject','Afwijzen']
+    ['accept','Aanvaarden'],['accept_conditional','Aanvaarden onder voorbehoud'],['reject','Afwijzen']
    ]:item.status==='interview'?[
     ['complete_interview','Gesprek afgerond'],
-    ['accept','Aanvaarden'],['reject','Afwijzen']
+    ['accept','Aanvaarden'],['accept_conditional','Aanvaarden onder voorbehoud'],['reject','Afwijzen']
+   ]:item.status==='conditional'?[
+    ['accept','Voorwaarden vervuld – aanvaarden'],['accept_conditional','Voorwaarden aanpassen'],['reject','Afwijzen']
    ]:[];
    for(const [action,label] of allowed){
     const button=document.createElement('button');button.type='button';
@@ -316,12 +320,13 @@ function render(){
     actions.append(button);
    }
   }
-  if(canOverride&&['reviewing','interview','accepted','rejected'].includes(item.status)){
+  if(canOverride&&['reviewing','interview','conditional','accepted','rejected'].includes(item.status)){
    const override=document.createElement('select');
    override.setAttribute('aria-label','Nieuwe beslissing voor '+item.discordId);
    for(const [status,label] of [
      ['reviewing','Opnieuw in behandeling'],
      ['interview','Gespreksronde'],
+     ['conditional','Aanvaarden onder voorbehoud'],
      ['accepted','Aanvaarden'],
      ['rejected','Afwijzen']
    ]){
@@ -399,7 +404,7 @@ function openInterviewPanel(item,card){
  row.append(send,cancel);form.append(row);card.append(form);
 }
 async function decide(item,action,button){
- const reason=prompt('Motivering voor '+(action==='accept'?'aanvaarden':
+ const reason=prompt(action==='accept_conditional'?'Vermeld de voorwaarden waaraan de kandidaat moet voldoen én de motivering (10–1000 tekens):':'Motivering voor '+(action==='accept'?'aanvaarden':
   action==='reject'?'afwijzen':action==='complete_interview'?'gespreksronde afronden (interne notitie)':'in behandeling nemen')+' (10–1000 tekens)');
  if(reason===null)return;
  const clean=reason.trim();
@@ -413,9 +418,9 @@ async function decide(item,action,button){
  }catch(error){feedback(error.message);button.disabled=false}
 }
 async function overrideDecision(item,targetStatus,button){
- if(!canOverride||!['reviewing','interview','accepted','rejected'].includes(targetStatus)||
+ if(!canOverride||!['reviewing','interview','conditional','accepted','rejected'].includes(targetStatus)||
     item.status===targetStatus)return;
- const reason=prompt('Motivering voor overrulen (20–1000 tekens). De oorspronkelijke beslissing blijft in de historiek:');
+ const reason=prompt(targetStatus==='conditional'?'Vermeld de voorwaarden én de motivering voor overrulen (20–1000 tekens):':'Motivering voor overrulen (20–1000 tekens). De oorspronkelijke beslissing blijft in de historiek:');
  if(reason===null)return;
  if(reason.trim().length<20||reason.trim().length>1000){
   feedback('Overrulen vereist een motivering van 20–1000 tekens.');return;
