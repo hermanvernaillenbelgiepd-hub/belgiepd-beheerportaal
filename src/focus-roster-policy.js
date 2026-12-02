@@ -85,7 +85,7 @@ export function focusRestrictionKeys({stored={},sanctions=[],trainings=[]},today
  }
  return [...keys].sort();
 }
-export function focusRow(p,restrictions=[]){
+export function focusRow(p,restrictions=[],serviceRanks=null){
  const specialties=[],keys=new Set(),restricted=new Set(restrictions);
  for(const item of p.specialties){
   if(!item||typeof item.label!=='string'||typeof item.value!=='string')
@@ -97,11 +97,33 @@ export function focusRow(p,restrictions=[]){
   if(OMIT.has(v))continue;
   specialties.push({key,label:text(item.label,100),value:text(value,100)});
  }
- const rank=focusRankCode(p.rank),rawCall=text(p.call,40);
- const series=policeSeriesNumber(p.seriesRaw)??policeSeriesNumber(p.series);
+ const police=p.dept==='politie';
+ const rawRank=text(p.rank,120),rawCall=text(p.call,40);
+ const rank=police?focusRankCode(p.rank):(serviceRanks?.get(norm(rawRank))||'UNKNOWN');
+ const series=police?(policeSeriesNumber(p.seriesRaw)??policeSeriesNumber(p.series)):null;
  return {discordId:p.personId,name:text(p.name,150),
   call:!rawCall||['—','-','onbekend','niet ingevuld'].includes(norm(rawCall))?null:rawCall,
-  rank,rankDisplay:policeOfficialRankLabel(text(p.rank,120)),
+  rank,rankDisplay:police?policeOfficialRankLabel(rawRank):rawRank,
   series:series===null?null:String(series),status:text(p.status,100),
   specialties,restrictedSpecialties:[...restricted].sort()};
+}
+
+// Explicit, operator-validated mappings only. No guessed game grades.
+export function focusServiceRanks(env=process.env){
+ const result=new Map();
+ if(!env.FOCUS_SERVICE_RANKS)return result;
+ const input=JSON.parse(env.FOCUS_SERVICE_RANKS);
+ if(!input||typeof input!=='object'||Array.isArray(input))throw Error('FOCUS: ongeldige dienstconfiguratie');
+ for(const [dept,entries] of Object.entries(input)){
+  if(!['ambulance','brandweer','depannage','burger'].includes(dept)||!entries||typeof entries!=='object'||Array.isArray(entries))throw Error('FOCUS: ongeldige dienstconfiguratie');
+  const map=new Map();
+  for(const [label,code] of Object.entries(entries)){
+   const key=norm(label);
+   if(!key||key.length>120||typeof code!=='string'||! /^[A-Z0-9][A-Z0-9_-]{0,39}$/.test(code)||code==='UNKNOWN'||map.has(key))throw Error('FOCUS: ongeldige graadconfiguratie');
+   map.set(key,code);
+  }
+  if(!map.size)throw Error('FOCUS: lege graadconfiguratie');
+  result.set(dept,map);
+ }
+ return result;
 }
