@@ -140,8 +140,13 @@ export function publicSpecializations(subject,document,additional=[]){
       savedManual(legacy)&&legacy.value!=='Niet ingevuld'?legacy:
       savedTraining(saved)?saved:null;
     const derived=!actual&&automatic[label];
+    const admissionAt=subject.dept==='politie'&&label==='Motor'&&
+      ['Stage','Ja'].includes(actual?.value)&&actual.applicationStage?.key==='politie_motard_'+subject.personId&&
+      typeof actual.applicationStage.acceptedAt==='string'&&Number.isFinite(Date.parse(actual.applicationStage.acceptedAt))?
+      actual.applicationStage.acceptedAt:null;
     return {label,value:actual?actual.value:(derived||canonical[label]||'Niet ingevuld'),
-      source:actual?actual.source:derived?'automatic-call':'google-sheets'};
+      source:actual?actual.source:derived?'automatic-call':'google-sheets',
+      ...(admissionAt?{applicationStageAt:admissionAt}:{})};
   });
   return {items,revision:Number.isSafeInteger(document?.revision)&&document.revision>=0
     ?document.revision:0};

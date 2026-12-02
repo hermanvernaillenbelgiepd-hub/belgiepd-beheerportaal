@@ -15,6 +15,9 @@ import {brusselsEventDate} from './personnel-event-date.js';
 import {isTrainingResult} from './training-result-policy.js';
 import {qualificationSpecialty,trainingSpecialtyCandidate} from '../public/training-course-catalog.js';
 import {PERSONNEL_SPECIALIZATIONS_COLLECTION,specialtyWritesEnabled} from './specialization-policy.js';
+import {applicationStageAt,applicationStageEnabled,trainingAfterAdmission,stageEntry} from './application-stage-policy.js';
+import {MOTOR_INSTRUCTOR_DISCORD_ID} from './motor-instructor-roster-policy.js';
+import {verifyGuildAuthorizationRoles} from './discord-guild-authorization.js';
 import {COMPLETION_OVERVIEW_DEPARTMENTS,COMPLETION_OVERVIEW_BATCH,
   COMPLETION_OVERVIEW_RECORD_LIMIT,COMPLETION_OVERVIEW_CASE_LIMIT,
   completedTrainingResult,completedTrainingAttendance,completionSort}
@@ -324,18 +327,39 @@ export function installRoleRoutes(app,{getSnapshot,onSpecialtyChanged}={}){
     let changed=false,applied=null;
     if(priorLabel&&values[priorLabel]?.source==='training'&&
        values[priorLabel]?.trainingRecordId===recordId){
-      delete values[priorLabel];changed=true;
+      const previous=values[priorLabel];
+      // Revoking this approved result restores the still-open admission stage,
+      // but never resurrects a qualification that leadership has since removed.
+      if(department==='politie'&&priorLabel==='Motor'&&applicationStageAt(previous))
+        values[priorLabel]=stageEntry(previous.applicationStage.key,previous.applicationStage.acceptedAt);
+      else delete values[priorLabel];
+      changed=true;
     }
     if(candidate){
       const found=values[candidate.label];
       // Never overwrite manual leadership decisions or downgrade an
       // independent completed qualification to an in-training badge.
-      const protectedValue=found?.source==='manual'||
+      const admissionAt=department==='politie'&&candidate.label==='Motor'&&
+        found?.applicationStage?.key==='politie_motard_'+discordId?applicationStageAt(found):null;
+      const admissionPass=Boolean(applicationStageEnabled(process.env)&&admissionAt&&found?.value==='Stage'&&
+        candidate.value==='Ja'&&prior?.subjectDiscordId===discordId&&trainingAfterAdmission(prior,admissionAt));
+      if(admissionPass){
+        const proof=await verifyGuildAuthorizationRoles(actor.discordId);
+        const rank=roleSummary(proof.roleIds||[]).policeRank;
+        if(actor.uid!=='discord:'+actor.discordId||actor.discordId===discordId||
+           !actor.departments?.includes('politie')||actor.portalTechnicalMode===true||
+           actor.portalDeveloperReadOnly===true||proof.status!=='ok'||
+           !(proof.roleIds.includes(MOTOR_INSTRUCTOR_DISCORD_ID)||
+             ['officierenkader','korpsleiding'].includes(rank)&&roleForDepartment(actor,'politie')===rank))
+          throw Object.assign(Error('Een geverifieerde MOTARD-instructeur of bevoegd OK/KL moet deze stagekwalificatie bevestigen.'),{status:403});
+      }
+      const protectedValue=Boolean(admissionAt&&!admissionPass)||found?.source==='manual'&&!admissionPass||
         found?.source==='training'&&found.value==='Ja'&&candidate.value==='Stage'&&
         found.trainingRecordId!==recordId;
       if(!protectedValue){
         values[candidate.label]={value:candidate.value,source:'training',
-          trainingRecordId:recordId};
+          trainingRecordId:recordId,
+          ...(admissionAt?{applicationStage:found.applicationStage}:{})};
         applied=candidate.label;changed=true;
       }
     }

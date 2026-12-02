@@ -146,6 +146,7 @@ export function publicServiceApplication(record){
  return {department:record.department,track:record.track||record.department,
    discordId:record.discordId,
   status:record.status,revision:record.revision,createdAt:record.createdAt||null,
+  ...(record.stageIntegrated===true?{stageIntegrated:true}:{}),
   updatedAt:record.updatedAt||null,motivation:record.motivation||'',
   decisionReason:record.decisionReason||null,decidedBy:record.decidedBy||null,
   interviewAt:record.interviewAt||null,interviewChannel:record.interviewChannel||null};
