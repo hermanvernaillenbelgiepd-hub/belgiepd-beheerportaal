@@ -624,7 +624,7 @@ async function requireUser(req,res,next){
       req.path.startsWith('/api/police-promotions/')||
       req.path.startsWith('/api/personnel-lifecycle/')||
       req.path.startsWith('/api/service-applications/')||
-      /^\/api\/training-specialty\/motard\/roster\/\d{15,22}\/exit$/.test(req.path)||
+      /^\/api\/training-specialty\/motard\/roster(?:\/\d{15,22}\/exit)?$/.test(req.path)||
       req.path.startsWith('/api/board/')||
       (req.path==='/api/dossier-grants/requests'||
        req.path.startsWith('/api/dossier-grants/requests/'));
