@@ -60,7 +60,12 @@ export function installSpecializationRoutes(app,{requireUser,getSnapshot}){
         lifecycleEnabled:motorExitEnabled(process.env)&&actor.portalTechnicalMode!==true&&
           (isCentralApplicationAuthority(actor)||live.verified===true&&live.status==='ok'&&
             canViewMotorInstructorRoster(actor,live.roleIds)),
-        count:members.length,members
+        count:members.length,members:members.map(member=>({...member,
+          canExit:motorExitEnabled(process.env)&&canManageMotorExit(actor,
+            personnel.data.find(p=>p.dept==='politie'&&p.personId===member.discordId),
+            personnel.data,live,{verified:true,status:'ok',roleIds:roles.entries.get(member.discordId)},
+            {source:member.recordedSource,value:member.recordedStatus})
+        }))
       });
     }catch(e){return handleError(res,e)}
   });
