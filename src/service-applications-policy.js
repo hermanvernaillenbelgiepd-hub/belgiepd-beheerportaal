@@ -40,7 +40,7 @@ export function cleanServiceDecision(body){
   throw error('Ongeldige beoordeling');
  const action=body.action;
  const reason=typeof body.reason==='string'?body.reason.trim():'';
- if(!['start_review','start_interview','complete_interview','accept','reject'].includes(action)||reason.length<10||reason.length>1000||
+ if(!['start_review','start_interview','complete_interview','accept','accept_conditional','reject'].includes(action)||reason.length<10||reason.length>1000||
     /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(reason)||
     !Number.isSafeInteger(body.expectedRevision)||body.expectedRevision<1)
   throw error('Kies een geldige beslissing met motivering en correcte revisie');
@@ -65,8 +65,10 @@ export function nextServiceApplicationStatus(status,action){
  if(status==='submitted'&&action==='start_review')return 'reviewing';
  if(status==='reviewing'&&action==='start_interview')return 'interview';
  if(status==='interview'&&action==='complete_interview')return 'reviewing';
- if((status==='submitted'||status==='reviewing'||status==='interview')&&action==='reject')return 'rejected';
- if((status==='reviewing'||status==='interview')&&action==='accept')return 'accepted';
+ if((status==='submitted'||status==='reviewing'||status==='interview'||status==='conditional')&&action==='reject')return 'rejected';
+ if((status==='reviewing'||status==='interview'||status==='conditional')&&action==='accept')return 'accepted';
+ if((status==='reviewing'||status==='interview'||status==='conditional')&&action==='accept_conditional')return 'conditional';
+ // Revisions of conditions are separate audited decisions. No personnel rights are granted.
  throw error('Deze beslissing past niet bij de huidige sollicitatiestatus',409);
 }
 export function canViewServiceApplications(actor,dept,roster=[]){
