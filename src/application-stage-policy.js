@@ -29,28 +29,25 @@ export function trainingAfterAdmission(record,acceptedAt){
 export function nextApplicationStage({entry,current,previousStatus,nextStatus,key,at}){
  if(previousStatus!=='accepted'&&nextStatus==='accepted'){
   // Do not re-grant an expressly removed/restricted or already held specialty.
-  if(entry&&entry.value!=='Niet ingevuld'||!EMPTY.has(current))
+  if((entry&&entry.value!=='Niet ingevuld'&&entry.applicationRevokedKey!==key)||!EMPTY.has(current))
    throw fail('MOTARD heeft al een geregistreerde status of beperking. Laat bevoegd kader deze eerst controleren.');
   return stageEntry(key,at);
  }
  if(previousStatus==='accepted'&&nextStatus!=='accepted'&&entry?.applicationStage?.key===key){
   if(entry.value!=='Stage'||entry.source!=='manual')
    throw fail('De opleiding of specialisatiestatus is al gewijzigd. Gebruik eerst het bevoegde specialisatiebeheer.');
-  return {value:'Nee',source:'manual'};
+  return {value:'Nee',source:'manual',applicationRevokedKey:key};
  }
  return null;
 }
-export async function syncApplicationStage(tx,{db,env,track,discordId,previousStatus,nextStatus,actor,roster,key,at,verifyRoles}){
+export async function syncApplicationStage(tx,{db,env,track,discordId,previousStatus,nextStatus,actor,roster,key,at,verifyRoles,wasIntegrated=false}){
  if(!Object.hasOwn(APPLICATION_STAGE_TRACKS,track.id))return false;
  // An existing admitted stage must not be silently reversed even if the
  // feature flag was later disabled. Without the flag, normal admissions stay read-only.
  if(previousStatus===nextStatus||previousStatus!=='accepted'&&nextStatus!=='accepted')return false;
  if(!applicationStageEnabled(env)){
-  if(previousStatus==='accepted'){
-   const snap=await tx.get(db.collection(PERSONNEL_SPECIALIZATIONS_COLLECTION).doc('politie_'+discordId));
-   if(snap.data()?.values?.Motor?.applicationStage?.key===key)
-    throw fail('Gekoppelde MOTARD-stage: activeer eerst het bevoegde specialisatiebeheer.');
-  }
+  if(wasIntegrated&&previousStatus==='accepted')
+   throw fail('Gekoppelde MOTARD-stage: activeer eerst het bevoegde specialisatiebeheer.');
   return false;
  }
  if(!policeTrackEligibility(track.id,discordId,roster).allowed)
@@ -58,7 +55,7 @@ export async function syncApplicationStage(tx,{db,env,track,discordId,previousSt
  const staff=roster.find(p=>p.dept==='politie'&&p.personId===discordId);
  const ref=db.collection(PERSONNEL_SPECIALIZATIONS_COLLECTION).doc('politie_'+discordId);
  const snap=await tx.get(ref),old=snap.data()||{};
- const values={...(old.values||{})};
+ const values={...(old.values&&typeof old.values==='object'&&!Array.isArray(old.values)?old.values:{})};
  const current=staff.specialties?.find(x=>x.label==='Motor')?.value||
    publicSpecializations(staff,old).items.find(x=>x.label==='Motor')?.value||'Niet ingevuld';
  if(nextStatus==='accepted'){
@@ -68,6 +65,9 @@ export async function syncApplicationStage(tx,{db,env,track,discordId,previousSt
   if(MOTOR_DISCORD_ROLES.some(role=>proof.roleIds.includes(role.roleId)))
    throw fail('Kandidaat heeft al een MOTARD-rol. Controleer eerst de bestaande kwalificatie.');
  }
+ if(wasIntegrated&&previousStatus==='accepted'&&nextStatus!=='accepted'&&
+    values.Motor?.applicationStage?.key!==key&&!EMPTY.has(current))
+  throw fail('De gekoppelde status werd afzonderlijk aangepast. Gebruik eerst het bevoegde specialisatiebeheer.');
  const entry=nextApplicationStage({entry:values.Motor,current,previousStatus,nextStatus,key,at});
  if(!entry)return false;
  const before=values.Motor?.value||current,revision=Number.isSafeInteger(old.revision)?old.revision:0;
