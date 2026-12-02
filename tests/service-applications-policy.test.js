@@ -80,6 +80,17 @@ test('submissions have a strict audited transition and NEVER provision personnel
   ['rejected','start_review'],['withdrawn','accept']])
   assert.throws(()=>nextServiceApplicationStatus(state,action));
 });
+test('Conditional acceptance requires documented conditions and can be resolved without granting rights',()=>{
+ const reason='Voorwaarde: aanvullende praktijktest volgen. Motivatie: ervaring nog te toetsen.';
+ assert.equal(cleanServiceDecision({action:'accept_conditional',reason,expectedRevision:2}).reason,reason);
+ assert.throws(()=>cleanServiceDecision({action:'accept_conditional',reason:'',expectedRevision:2}));
+ for(const state of ['reviewing','interview','conditional'])assert.equal(nextServiceApplicationStatus(state,'accept_conditional'),'conditional');
+ assert.equal(nextServiceApplicationStatus('conditional','accept'),'accepted');
+ assert.equal(nextServiceApplicationStatus('conditional','reject'),'rejected');
+ for(const state of ['submitted','accepted','rejected','withdrawn'])assert.throws(()=>nextServiceApplicationStatus(state,'accept_conditional'));
+ assert.match(read('public/sollicitatiebeheer.html'),/Aanvaarden onder voorbehoud/);
+ assert.match(read('public/sollicitatiecentrum.html'),/Aanvaard onder voorbehoud/);
+});
 test('Verified Police command has explicit cross-service backup while junior cross-service grants do not',()=>{
  const base={uid:'discord:'+id,discordId:id,role:'korpsleiding',
   departments:['politie','ambulance'],departmentRoles:{politie:'korpsleiding',ambulance:'basiskader'},
