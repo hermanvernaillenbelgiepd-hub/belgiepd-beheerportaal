@@ -2,7 +2,8 @@
 // snapshot as the personnel list. Never provisions specialties, accounts,
 // training results or operational rights.
 import {POLICE_ROLE_PATCH_PRESETS} from './specialty-role-presets.js';
-import {isCentralApplicationAuthority} from './application-tracks-policy.js';
+import {isCentralApplicationAuthority,policeTrackEligibility} from './application-tracks-policy.js';
+import {canChangeSpecialty} from './specialization-policy.js';
 
 const ID=/^\d{15,22}$/;
 const NO_LONGER_ACTIVE=new Set(['ONTSLAG','GESCHORST','VERWIJDERD','BLACKLISTED']);
@@ -61,4 +62,51 @@ export function motorInstructorRosterFromRoles(people,snapshot){
   return c(b)-c(a)||a.name.localeCompare(b.name,'nl');
  });
  return members;
+}
+
+/** MOTARD-only exit pilot. Never alters police membership, rank or Discord roles. */
+export const motorExitEnabled=env=>env?.BPD_ENABLE_MOTARD_LIFECYCLE==='true'&&
+ env?.BPD_ENABLE_PERSONNEL_SPECIALTIES==='true'&&env?.BPD_ENABLE_PERSONNEL_SPECIALTY_WRITES==='true';
+const EXIT_LABELS=Object.freeze({
+ voluntary:'Ontslag op eigen verzoek',
+ dismissed:'Ontslagen uit MOTARD'
+});
+const EXITABLE=new Set(['Stage','Ja','INSTRUCTEUR','Docent','LEIDING','AANGEMELD','RESTRICTED','INACTIEF','GESCHORST']);
+const PROTECTED=new Set(['INSTRUCTEUR','Docent','LEIDING']);
+export function cleanMotorExit(body){
+ if(!body||typeof body!=='object'||Array.isArray(body)||
+    Object.keys(body).sort().join(',')!=='expectedRevision,kind,reason'||
+    !Object.hasOwn(EXIT_LABELS,body.kind)||
+    !Number.isSafeInteger(body.expectedRevision)||body.expectedRevision<0||
+    typeof body.reason!=='string'||body.reason.trim().length<15||
+    body.reason.trim().length>450||/[<>\x00-\x1f\x7f]/.test(body.reason))
+  throw Error('Kies het type ontslag en een motivering van 15–450 tekens; vernieuw zo nodig het dossier.');
+ return {kind:body.kind,reason:EXIT_LABELS[body.kind]+' — '+body.reason.trim(),
+   expectedRevision:body.expectedRevision};
+}
+export function motorExitCurrent(item,verifiedRoleIds){
+ if(['manual','training'].includes(item?.source)&&item.value!=='Niet ingevuld')
+  return EXITABLE.has(item.value)?item.value:null;
+ const roles=Array.isArray(verifiedRoleIds)?verifiedRoleIds:[];
+ const match=MOTOR_DISCORD_ROLES.filter(r=>roles.includes(r.roleId))
+  .sort((a,b)=>ROLE_PRIORITY[b.value]-ROLE_PRIORITY[a.value])[0];
+ return match?.value||null;
+}
+export function canManageMotorExit(actor,subject,roster,actorProof,targetProof,item){
+ if(!actor||!subject||subject.dept!=='politie'||actor.discordId===subject.personId||
+    actor.portalDeveloperReadOnly===true||actor.portalTechnicalMode===true||
+    !policeTrackEligibility('politie_motard',actor.discordId,roster).allowed||
+    !policeTrackEligibility('politie_motard',subject.personId,roster).allowed||
+    targetProof?.verified!==true||!['ok','not_in_guild'].includes(targetProof.status))
+  return false;
+ const targetRoles=targetProof.roleIds||[];
+ const current=motorExitCurrent(item,targetRoles);
+ if(!current)return false;
+ if(isCentralApplicationAuthority(actor))
+  return actor.dossierNativeDepartments?.includes('politie')===true&&canChangeSpecialty(actor,subject);
+ // A fresh live bot proof is mandatory for every instructor write.
+ // Other instructors/leaders can only be removed by authorised higher cadre.
+ return actorProof?.verified===true&&actorProof.status==='ok'&&
+   canViewMotorInstructorRoster(actor,actorProof.roleIds)&&
+   !targetRoles.includes(MOTOR_INSTRUCTOR_DISCORD_ID)&&!PROTECTED.has(current);
 }

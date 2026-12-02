@@ -380,7 +380,7 @@ function renderServiceWorkflow(){
   const card=document.createElement('div');card.className='application-entry';
   const title=document.createElement('strong');
   title.textContent=trackName(item.track||item.department)+' · '+{
-   submitted:'Ingediend',reviewing:'In behandeling',interview:'Uitgenodigd voor gespreksronde',accepted:'Aanvaard',
+   submitted:'Ingediend',reviewing:'In behandeling',interview:'Uitgenodigd voor gespreksronde',conditional:'Aanvaard onder voorbehoud',accepted:'Aanvaard',
    rejected:'Afgewezen',withdrawn:'Ingetrokken'
   }[item.status];
   const date=document.createElement('span');
@@ -388,7 +388,7 @@ function renderServiceWorkflow(){
   card.append(title,date);
   if(item.decisionReason){
    const note=document.createElement('p');
-   note.textContent='Beslissing: '+item.decisionReason;card.append(note);
+   note.textContent=(item.status==='conditional'?'Voorwaarden en motivering: ':'Beslissing: ')+item.decisionReason;card.append(note);
   }
   if(item.status==='interview'){
    const invite=document.createElement('p');
@@ -396,6 +396,11 @@ function renderServiceWorkflow(){
     (item.interviewAt?'Gepland op '+fmtDate(item.interviewAt)+'. ':'Het tijdstip wordt nog meegedeeld. ')+
     (item.interviewChannel?'Locatie/kanaal: '+item.interviewChannel+'.':'');
    card.append(invite);
+  }
+  if(item.status==='conditional'){
+   const next=document.createElement('p');
+   next.textContent='Je bent aanvaard onder voorbehoud. De bevoegde leiding controleert de voorwaarden voordat je definitief aanvaard wordt. Dit geeft nog geen aanstelling of specialisatierechten.';
+   card.append(next);
   }
   if(item.status==='accepted'){
    const next=document.createElement('p');
@@ -407,7 +412,7 @@ function renderServiceWorkflow(){
    next.textContent='Dit dossier blijft bewaard. Neem voor eventuele verdere stappen contact op met de bevoegde leiding.';
    card.append(next);
   }
-  if(['submitted','reviewing','interview'].includes(item.status)){
+  if(['submitted','reviewing','interview','conditional'].includes(item.status)){
    const withdraw=document.createElement('button');
    withdraw.className='action secondary';withdraw.type='button';
    withdraw.textContent='Aanvraag intrekken';

@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {MOTOR_DISCORD_ROLES,MOTOR_INSTRUCTOR_DISCORD_ID,
- canViewMotorInstructorRoster,motorInstructorRosterFromRoles}
+ canViewMotorInstructorRoster,motorInstructorRosterFromRoles,
+ motorExitEnabled,cleanMotorExit,motorExitCurrent,canManageMotorExit}
  from '../src/motor-instructor-roster-policy.js';
 
 const id='111111111111111111',leaderId='222222222222222222',
@@ -81,4 +82,55 @@ test('MOTARD instructor roster remains read-only and training results are separa
  assert.match(page,/id="motorRosterPanel"/);
  assert.match(page,/hasMotorRoster=await loadMotorRoster\(\)/);
  assert.doesNotMatch(page,/Motor-opleiding automatisch geslaagd/);
+});
+
+test('MOTARD uitstroom is apart gated and reasons distinguish the two exit types',()=>{
+ const env={BPD_ENABLE_PERSONNEL_SPECIALTIES:'true',BPD_ENABLE_PERSONNEL_SPECIALTY_WRITES:'true'};
+ assert.equal(motorExitEnabled(env),false);
+ assert.equal(motorExitEnabled({...env,BPD_ENABLE_MOTARD_LIFECYCLE:'true'}),true);
+ assert.equal(motorExitEnabled({BPD_ENABLE_MOTARD_LIFECYCLE:'true'}),false);
+ for(const kind of ['voluntary','dismissed']){
+  const reason='Bevoegde instructeur heeft de uitstroom gecontroleerd';
+  const decision=cleanMotorExit({kind,reason,expectedRevision:0});
+  assert.equal(decision.kind,kind);
+  assert.match(decision.reason,kind==='voluntary'?/^Ontslag op eigen verzoek/:/^Ontslagen uit MOTARD/);
+  assert.throws(()=>cleanMotorExit({kind,reason:'kort',expectedRevision:0}));
+  assert.throws(()=>cleanMotorExit({kind,reason,expectedRevision:-1}));
+  assert.throws(()=>cleanMotorExit({kind,reason,expectedRevision:0,dept:'brandweer'}));
+ }
+ assert.throws(()=>cleanMotorExit({kind:'promotion',reason:'Een voldoende lange motivering',expectedRevision:0}));
+});
+test('MOTARD exit requires live scoped proof, active unique police subjects and no self/peer-instructor changes',()=>{
+ const live={verified:true,status:'ok',roleIds:[MOTOR_INSTRUCTOR_DISCORD_ID]};
+ const target={verified:true,status:'ok',roleIds:[byStatus('Ja')]};
+ const item={source:'manual',value:'RESTRICTED'};
+ const subject=roster[1];
+ assert.equal(canManageMotorExit(actor,subject,roster,live,target,item),true);
+ assert.equal(canManageMotorExit(actor,subject,roster,{...live,verified:false},target,item),false);
+ assert.equal(canManageMotorExit(actor,subject,roster,live,{...target,verified:false},item),false);
+ assert.equal(canManageMotorExit(actor,subject,roster,{...live,roleIds:[byStatus('Ja')]},target,item),false);
+ assert.equal(canManageMotorExit(actor,subject,roster,live,{...target,roleIds:[MOTOR_INSTRUCTOR_DISCORD_ID]},item),false);
+ assert.equal(canManageMotorExit(actor,subject,roster,live,target,{source:'manual',value:'INSTRUCTEUR'}),false);
+ assert.equal(canManageMotorExit(actor,subject,roster,live,target,{source:'manual',value:'Nee'}),false);
+ assert.equal(canManageMotorExit(actor,roster[0],roster,live,target,item),false);
+ assert.equal(canManageMotorExit(actor,roster[3],roster,live,target,item),false);
+ assert.equal(canManageMotorExit(actor,subject,[...roster,subject],live,target,item),false);
+ assert.equal(canManageMotorExit({...actor,portalDeveloperReadOnly:true},subject,roster,live,target,item),false);
+ assert.equal(canManageMotorExit({...actor,portalTechnicalMode:true},subject,roster,live,target,item),false);
+ assert.equal(motorExitCurrent({source:'manual',value:'Nee'},[byStatus('Ja')]),null);
+ assert.equal(motorExitCurrent({source:'google-sheets',value:'Ja'},[byStatus('Stage')]),'Stage');
+});
+test('Exit transaction writes only the MOTARD ledger and audited personnel activity',()=>{
+ const route=readFileSync(new URL('../src/specialization-routes.js',import.meta.url),'utf8');
+ const block=route.slice(route.indexOf("app.post('/api/training-specialty/motard/roster/:discordId/exit'"),route.indexOf('async function subject(req)'));
+ assert.match(block,/canManageMotorExit/);
+ assert.match(block,/state\.revision!==proposal\.expectedRevision/);
+ assert.match(block,/values\.Motor=\{value:'Nee',source:'manual'\}/);
+ assert.match(block,/exitKind:proposal\.kind/);
+ assert.match(block,/PERSONNEL_ACTIVITY_COLLECTION/);
+ assert.match(block,/personnelStatusChanged:false,discordRoleChanged:false/);
+ const page=readFileSync(new URL('../public/opleidingscentrum.html',import.meta.url),'utf8');
+ assert.match(page,/data\.lifecycleEnabled===true&&person\.canExit===true/);
+ assert.match(page,/Ontslag op eigen verzoek/);
+ assert.match(page,/Ontslaan uit MOTARD/);
 });
