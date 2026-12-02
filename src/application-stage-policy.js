@@ -29,7 +29,7 @@ export function trainingAfterAdmission(record,acceptedAt){
 export function nextApplicationStage({entry,current,previousStatus,nextStatus,key,at}){
  if(previousStatus!=='accepted'&&nextStatus==='accepted'){
   // Do not re-grant an expressly removed/restricted or already held specialty.
-  if((entry&&entry.value!=='Niet ingevuld'&&entry.applicationRevokedKey!==key)||!EMPTY.has(current))
+  if((entry&&entry.value!=='Niet ingevuld'&&!(entry.value==='Nee'&&entry.source==='manual'&&entry.applicationRevokedKey===key))||!EMPTY.has(current))
    throw fail('MOTARD heeft al een geregistreerde status of beperking. Laat bevoegd kader deze eerst controleren.');
   return stageEntry(key,at);
  }
