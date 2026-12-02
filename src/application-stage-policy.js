@@ -20,7 +20,7 @@ export function applicationStageAt(entry){
    typeof entry.applicationStage.key==='string'&&entry.applicationStage.key.startsWith('politie_motard_')?at:null;
 }
 export function trainingAfterAdmission(record,acceptedAt){
- if(!acceptedAt||!record||record.department!=='politie'||record.courseName!=='MOTARD')return false;
+ if(!acceptedAt||!record||record.testRecord===true||record.status==='verwijderd'||record.department!=='politie'||record.courseName!=='MOTARD')return false;
  const day=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Brussels',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(acceptedAt));
  const created=record.createdAt?.toDate?.()||record.createdAt;
  const createdMs=created instanceof Date?created.getTime():typeof created==='string'?Date.parse(created):NaN;
