@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {verifiedColleagueLink,sameDayCategories,createColleagueLink}
+import {verifiedColleagueLink,sameDayCategories,createColleagueLink,loadLinkedCaseEntries}
  from '../src/dossier-linked-cases.js';
 const source=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 const A='333333333333333333',B='444444444444444444',C='555555555555555555';
@@ -40,4 +40,24 @@ test('Gekoppelde fiche ontvangt een indexverwijzing, geen extra score of weekrap
  assert.ok(ui.includes('scheduleDossierDateWarning()'));
  const api=source('src/registration-routes.js');
  assert.ok(api.includes("'/api/registrations/date-check'"));
+});
+
+test('Linked score follows the original including zero, without becoming an independent score',async()=>{
+ const entryId='AbCdEf01234567890123';
+ const link={dept:'politie',sourceDiscordId:A,sourceEntryId:entryId,type:'observatie'};
+ const original={dept:'politie',subjectDiscordId:A,linkedColleagueId:B,type:'observatie',
+   eventDate:'2026-11-19',details:'Gedeelde observatie',score:9};
+ const db={collection:name=>({doc:()=>({collection:()=>name==='bpd_case_links'?
+  {limit:()=>({get:async()=>({docs:[{id:entryId,data:()=>link}],size:1})})}:
+  {doc:()=>({get:async()=>({exists:true,id:entryId,data:()=>original})})}})})};
+ const get=async()=>(await loadLinkedCaseEntries(db,actor,people,'politie',B,['observatie'])).entries;
+ for(const [input,expected] of [[9,9],[0,0],['10',10],[null,null],[11,null],['',null]]){
+  original.score=input;
+  const [row]=await get();
+  assert.equal(row.linked,true);assert.equal(row.score,null);assert.equal(row.linkedScore,expected);
+ }
+ original.retired=true;assert.equal((await get()).length,0);
+ const ui=source('public/personeelsbeheer.html');
+ assert.ok(ui.includes('score:row.linked===true?row.linkedScore:row.score'));
+ assert.ok(ui.includes('makeScoreBadge(row.linked===true?row.linkedScore:row.score)'));
 });
