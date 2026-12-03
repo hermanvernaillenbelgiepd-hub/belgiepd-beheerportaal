@@ -13,11 +13,11 @@ const env={BPD_ENABLE_PERSONNEL_SPECIALTIES:'true',BPD_ENABLE_PERSONNEL_SPECIALT
 const subject={dept:'politie',personId:id,call:'303',rank:'Inspecteur',name:'Test',status:'ACTIEF',specialties:[{label:'Motor',value:'Nee'}]};
 const stage=stageEntry(key,at);
 const input={current:'Nee',previousStatus:'reviewing',nextStatus:'accepted',key,at};
-test('Admission pilot is opt-in and MOTARD only; conditional acceptance never changes a specialty',()=>{
+test('Admission pilots are independently opt-in; conditional acceptance never changes a specialty',()=>{
  assert.equal(applicationStageEnabled({}),false);
  assert.equal(applicationStageEnabled(env),true);
  assert.equal(applicationStageEnabled({...env,BPD_ENABLE_PERSONNEL_SPECIALTY_WRITES:'false'}),false);
- assert.deepEqual(Object.keys(APPLICATION_STAGE_TRACKS),['politie_motard']);
+ assert.deepEqual(Object.keys(APPLICATION_STAGE_TRACKS),['politie_motard','politie_k9','politie_rago','politie_dispatch']);
  assert.equal(nextApplicationStage({...input,nextStatus:'conditional'}),null);
  assert.deepEqual(nextApplicationStage(input),stage);
  assert.equal(nextApplicationStage({...input,previousStatus:'accepted'}),null);
@@ -78,7 +78,47 @@ test('Routes use the same transaction, approved results and scoped proof; no rol
  const role=readFileSync(new URL('../src/role-routes.js',import.meta.url),'utf8');
  assert.match(routes,/await syncApplicationStage\(tx,/);
  assert.match(routes,/stageIntegrated/);
- assert.match(role,/trainingAfterAdmission\(prior,admissionAt\)/);
+ assert.match(role,/trainingAfterAdmission\(prior,admissionAt,admissionTrack\)/);
  assert.match(role,/verifyGuildAuthorizationRoles\(actor.discordId\)/);
  assert.match(role,/protectedValue=Boolean\(admissionAt&&!admissionPass\)/);
+});
+
+test('K9, RAGO and Dispatch only start a stage when the separate pilot is enabled',async()=>{
+ const {policeApplicationRoles}=await import('../src/specialty-role-presets.js');
+ for(const [track,mapping] of Object.entries(APPLICATION_STAGE_TRACKS).filter(([id])=>id!=='politie_motard')){
+  const enabled={...env,BPD_ENABLE_POLICE_APPLICATION_STAGES:'true'};
+  assert.equal(applicationStageEnabled(env,track),false);
+  assert.equal(applicationStageEnabled(enabled,track),true);
+  const key=track+'_'+id;
+  const person={...subject,specialties:[{label:mapping.label,value:'Nee'}]};
+  const db={collection:name=>({doc:id=>({id:id||'event',path:name+'/'+(id||'event'),collection:sub=>({doc:()=>({path:name+'/'+id+'/'+sub+'/audit'})})})})};
+  const writes=[],other={label:'Motor',value:'Ja'};
+  const original={revision:2,values:{Motor:{value:'Ja',source:'manual'}}};
+  const tx={get:async()=>({data:()=>original}),set:(ref,data)=>writes.push({op:'set',data}),create:(ref,data)=>writes.push({op:'create',data})};
+  const args={db,env:enabled,track:{id:track},discordId:id,previousStatus:'conditional',nextStatus:'accepted',actor,roster:[person],key,at,verifyRoles:async()=>({status:'ok',roleIds:[]})};
+  assert.equal(await syncApplicationStage(tx,{...args,env}),false);
+  assert.equal(await syncApplicationStage(tx,{...args,nextStatus:'conditional'}),false);
+  assert.equal(writes.length,0);
+  assert.equal(await syncApplicationStage(tx,args),true);
+  assert.equal(writes.length,3);
+  assert.deepEqual(writes[0].data.values[mapping.label],stageEntry(key,at));
+  assert.deepEqual(writes[0].data.values.Motor,original.values.Motor);
+  const stage=stageEntry(key,at);
+  const staged={...person,specialties:publicSpecializations(person,{values:{[mapping.label]:stage}}).items};
+  const course=basePathwayCourses('politie').find(x=>x.name===mapping.course);
+  const effective=effectivePathwayCourse(staged,course);
+  assert.equal(effective.applicationRequired,true);
+  assert.equal(effective.applicationSpecialtyLabel,mapping.label);
+  const pass={department:'politie',courseName:mapping.course,eventDate:'2026-12-02',createdAt:'2026-12-02T04:00:00Z',result:'geslaagd',rosterStatus:'klaar_voor_manuele_invoer',appliedSpecialtyLabel:mapping.label};
+  assert.equal(trainingAfterAdmission(pass,at,track),true);
+  assert.equal(trainingAfterAdmission({...pass,courseName:'MOTARD'},at,track),false);
+  assert.equal(pathwayProgress(staged,effective,[pass]).status,'nog_te_volgen');
+  const qualified={...person,specialties:publicSpecializations(person,{values:{[mapping.label]:{...stage,source:'training',value:'Ja',trainingRecordId:'approved-record'}}}).items};
+  assert.equal(pathwayProgress(qualified,effectivePathwayCourse(qualified,course),[pass]).status,'behaald');
+  assert.equal(pathwayProgress(qualified,effectivePathwayCourse(qualified,course),[{...pass,appliedSpecialtyLabel:'Motor'}]).status,'nog_te_volgen');
+  writes.length=0;
+  await assert.rejects(syncApplicationStage(tx,{...args,verifyRoles:async()=>({status:'ok',roleIds:[policeApplicationRoles(track)[0].roleId]})}));
+  await assert.rejects(syncApplicationStage(tx,{...args,verifyRoles:async()=>({status:'bot_unavailable',roleIds:[]})}));
+  assert.equal(writes.length,0);
+ }
 });
