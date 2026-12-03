@@ -42,12 +42,9 @@ export async function saveAzlsFunction(db,roster,subject,input,actor){
     throw fail(409,'Personeelsstatus vereist kadercontrole');
   if(change.trainingId&&(!course?.exists||!azlsTrainingMatches(course.data(),change.next)))
     throw fail(409,'De opleiding is niet geslaagd of past niet bij de gekozen functie');
-  // Shared call lock plus canonical spelling lock protects parallel AZLS promotions.
+  // Shared canonical call lock protects concurrent manual intake and promotion.
   const reservation=await inspectCallReservation(tx,db,dept,change.newCall);
-  const canonical=db.collection('bpd_azls_call_keys').doc(azlsCallKey(change.newCall));
-  const oldCanonical=db.collection('bpd_azls_call_keys').doc(azlsCallKey(subject.call));
-  const [newKey,oldKey]=await Promise.all([tx.get(canonical),tx.get(oldCanonical)]);
-  if(reservation.blocked.some(d=>d.get('discordId')!==id)||newKey.exists&&newKey.get('discordId')!==id)
+  if(reservation.blocked.some(d=>d.get('discordId')!==id))
     throw fail(409,'Roepnummer is gereserveerd');
   const release=await prepareCallRelease(tx,db,[subject]);
   const at=FieldValue.serverTimestamp(),revision=change.expectedRevision+1;
@@ -58,8 +55,6 @@ export async function saveAzlsFunction(db,roster,subject,input,actor){
   if(l.get('reentryCall'))tx.update(l.ref,{reentryCall:call});
   assignCallReservation(tx,db,{...reservation,blocked:[]},dept,call,id,{updatedAt:at});
   releasePreparedCallClaims(tx,release.filter(x=>!reservation.docs.some(d=>d.ref.path===x.path)));
-  tx.set(canonical,{discordId:id,call,updatedAt:at});
-  if(oldKey.exists&&oldKey.get('discordId')===id&&oldCanonical.path!==canonical.path)tx.delete(oldCanonical);
   const by={discordId:actor.discordId,name:actor.name||'Bevoegd kader',call:actor.call||''};
   const details=change.movement+': '+subject.rank+' ('+subject.call+') → '+rank+' ('+call+'). '+change.reason;
   tx.create(ref.collection('audit').doc(),{action:'azls_function_change',previousRank:subject.rank,newRank:rank,previousCall:subject.call,newCall:call,reason:change.reason,trainingId:change.trainingId,revision,actorUid:actor.uid,actorDiscordId:actor.discordId,at});
