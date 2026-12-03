@@ -1,3 +1,4 @@
+import {randomInt} from 'node:crypto';
 import {specialtyQuestions,applicationScenarioPrompts} from './application-specialty-questions.js';
 // Server-owned question bank. Correct answers and scores NEVER reach candidate APIs.
 // Scores are advisory for human reviewers; no automatic quiz pass/fail.
@@ -101,6 +102,70 @@ const motard=[
 ];
 const DEPTS=new Set(Object.keys(specific));
 const LABELS=['A','B','C','D'];
+// New question IDs are immutable; the historical v1 banks stay unchanged.
+const extraCommon=[
+ ['g9','Een afspraak blijkt tijdens een RP-scène niet haalbaar. Hoe reageer je?',['Ik pas ze stilzwijgend aan.','Ik bespreek een haalbaar alternatief met betrokkenen.','Ik geef de schuld aan de andere spelers.','Ik stop zonder uitleg.'],'B'],
+ ['g10','Een nieuw lid vraagt uitleg over een regel die je zelf niet zeker kent. Wat doe je?',['Ik verzin een antwoord.','Ik zeg dat regels niet belangrijk zijn.','Ik raadpleeg de geldende afspraken of een bevoegde collega.','Ik geef mijn eigen voorkeur als regel door.'],'C'],
+ ['g11','Een collega maakt tijdens een oefening een kleine fout. Hoe geef je feedback?',['Rustig, concreet en met een verbeterpunt.','Publiek met verwijten.','Ik negeer elke fout.','Ik neem alle taken voortaan over.'],'A'],
+ ['g12','Je moet een lopende taak overdragen. Wat vermeld je?',['Alleen mijn naam.','Alleen afgeronde acties.','Een gok over het vervolg.','De stand van zaken, open acties en verantwoordelijken.'],'D']
+];
+const extraPrompts={
+ politie:[
+ ['Een RP-melding is afgesloten maar een betrokkene vraagt verduidelijking.','Ik verwijs naar de bevoegde opvolging en deel alleen gepaste informatie.'],
+ ['Je merkt dat je verslag een onbevestigde aanname bevat.','Ik onderscheid de aanname van de bevestigde feiten.']],
+ brandweer:[
+ ['Bij een fictieve oefening ontbreekt een afgesproken materiaalcontrole.','Ik meld dit aan de bevelvoerder en wacht op een veilige afspraak.'],
+ ['Een andere hulpdienst vraagt een update over de oefening.','Ik geef een beknopte update via het afgesproken aanspreekpunt.']],
+ ambulance:[
+ ['Een teamlid geeft een onvolledige overdracht in FiveM.','Ik vraag de ontbrekende relevante informatie en bevestig de overdracht.'],
+ ['Je krijgt feedback over communicatie met een fictieve patiënt.','Ik luister en bespreek een concrete verbetering met de begeleider.']],
+ depannage:[
+ ['Een nieuwe melding komt binnen terwijl je nog een RP-berging opvolgt.','Ik bevestig mijn status en stem de prioriteit af met de leiding.'],
+ ['Een speler betwist de afspraken rond zijn voertuig.','Ik blijf rustig en verwijs naar de afgesproken procedure.']],
+ burger:[
+ ['Je organiseert een scène waaraan meerdere spelers kunnen deelnemen.','Ik geef deelnemers duidelijke rollen en ruimte voor eigen keuzes.'],
+ ['Een burgerscène verloopt anders dan verwacht.','Ik pas het verhaal aan zonder anderen een uitkomst op te leggen.']],
+ politie_motard:[
+ ['Een collega merkt tijdens de motoropleiding een onduidelijke opdracht op.','Ik vraag de instructeur om verduidelijking voor we doorgaan.'],
+ ['Na een fictieve motoroefening vraagt de instructeur een zelfevaluatie.','Ik beschrijf mijn leerpunten en concrete verbeterafspraken.']],
+ politie_k9:[
+ ['Je K9-instructeur geeft aan dat een fictieve oefening moet worden onderbroken.','Ik bevestig de stop en wacht op afgesproken hervatting.'],
+ ['Een collega wil weten wat je K9-opleiding al omvat.','Ik geef mijn werkelijke opleidingsstatus en bevoegdheidsgrenzen aan.']],
+ politie_rago:[
+ ['Je krijgt een RP-waarneming zonder duidelijke bron.','Ik vermeld de onzekerheid en vraag bevestiging.'],
+ ['Een collega vraagt een samenvatting van meerdere meldingen.','Ik onderscheid bevestigde informatie van openstaande vragen.']],
+ politie_dispatch:[
+ ['Een fictieve melding wijzigt terwijl een ploeg onderweg is.','Ik geef de bevestigde wijziging door en vraag ontvangstbevestiging.'],
+ ['Bij een dienstwissel staat nog een oproep open.','Ik draag de oproep, prioriteit en laatste bevestigde status over.']],
+ politie_ae:[
+ ['Tijdens een fictieve oefening geeft de begeleider een gewijzigde rolverdeling door.','Ik bevestig mijn rol en vraag verduidelijking indien nodig.'],
+ ['Een deelnemer vraagt om een RP-oefening te stoppen.','Ik respecteer het stopverzoek en stem de verdere afspraken af.']],
+ politie_lrd:[
+ ['Je ontvangt twee verschillende versies van een fictieve verklaring.','Ik noteer beide versies afzonderlijk met hun bron.'],
+ ['Een collega vraagt om een dossier buiten zijn bevoegdheid.','Ik verwijs naar de bevoegde verantwoordelijke zonder informatie te delen.']],
+ politie_radio_bm:[
+ ['Een nieuwe collega begrijpt een radiobericht niet.','Ik herhaal de relevante informatie rustig en laat ze bevestigen.'],
+ ['Tijdens druk radioverkeer heb je een niet-dringende update.','Ik wacht op een geschikt moment en formuleer de update beknopt.']],
+ politie_signalisatie:[
+ ['Twee hulpdiensten maken verschillende RP-afspraken over een werkzone.','Ik stem de communicatie af met de bevoegde coördinator.'],
+ ['Je draagt je fictieve signalisatiepost over.','Ik vermeld de geldende afspraken en nog openstaande aandachtspunten.']],
+ politie_to:[
+ ['Een ploeg vraagt steun bij een taak buiten jouw bevoegdheid.','Ik verduidelijk mijn grenzen en betrek de bevoegde leiding.'],
+ ['Na een RP-ondersteuningsopdracht vraagt de ploeg om feedback.','Ik bespreek concrete observaties en gezamenlijk afgesproken verbeterpunten.']]
+};
+function additionalSpecialty(department,track){
+ const key=extraPrompts[track]?track:department;
+ return (extraPrompts[key]||[]).map(([prompt,correct],i)=>{
+  const options=['Ik kies zonder overleg een eigen oplossing.','Ik wacht af zonder iets te melden.','Ik geef de taak door zonder enige toelichting.'];
+  const position=(key.length+i)%4;options.splice(position,0,correct);
+  return ['extra-'+key+'-'+(i+1),prompt+' Wat doe je?',options,LABELS[position]];
+ });
+}
+function shuffled(rows){
+ const copy=[...rows];
+ for(let i=copy.length-1;i>0;i--){const j=randomInt(i+1);[copy[i],copy[j]]=[copy[j],copy[i]]}
+ return copy;
+}
 const err=message=>Object.assign(Error(message),{status:400});
 function trackQuestions(department,track){
  if(department==='burger')return specialtyQuestions.burger;
@@ -120,24 +185,41 @@ function bank(department,track,legacy=false){
 const publicQuestions=rows=>rows.map(([id,prompt,options])=>({
  id,prompt,options:options.map((label,i)=>({value:LABELS[i],label}))
 }));
-export function publicApplicationQuestions(department,track){
- return {department,version:versionFor(department,track),
-  questions:publicQuestions(bank(department,track)),
+const variedVersion=(department,track)=>versionFor(department,track).replace(/-v1$/,'-v2');
+function pools(department,track){
+ const original=bank(department,track);
+ return [[...original.slice(0,4),...extraCommon],[...original.slice(4),...additionalSpecialty(department,track)]];
+}
+function selectedRows(department,track,answers){
+ const groups=pools(department,track);
+ const chosen=groups.map(group=>group.filter(([id])=>Object.hasOwn(answers,id)));
+ if(chosen.some(group=>group.length!==4)||Object.keys(answers).length!==8)
+  throw err('Beantwoord vier algemene en vier categorievragen');
+ return chosen.flat();
+}
+export function publicApplicationQuestions(department,track,randomized=false){
+ const rows=randomized?pools(department,track).flatMap(group=>shuffled(group).slice(0,4)):bank(department,track);
+ const questions=publicQuestions(rows);
+ if(randomized)for(const q of questions)q.options=shuffled(q.options);
+ return {department,version:randomized?variedVersion(department,track):versionFor(department,track),
+  questions,
   scenario:applicationScenarioPrompts[track||department]?.[0]||null};
 }
 export function applicationReviewChoices(department,track,quiz){
  if(!DEPTS.has(department)||!quiz?.answers)return null;
  const rows=quiz.version==='2026-11-v1'?bank(department,undefined,true):
-  quiz.version===versionFor(department,track)?bank(department,track):null;
+  quiz.version===versionFor(department,track)?bank(department,track):
+  quiz.version===variedVersion(department,track)?(()=>{try{return selectedRows(department,track,quiz.answers)}catch{return null}})():null;
  return rows?publicQuestions(rows).map(q=>({
   question:q.prompt,answer:q.options.find(x=>x.value===quiz.answers[q.id])?.label||'—'
  })):null;
 }
 export function evaluateApplicationAnswers(department,answers,track){
- const questions=bank(department,track);
- if(!answers||typeof answers!=='object'||Array.isArray(answers)||
-   Object.keys(answers).length!==questions.length)
+ if(!answers||typeof answers!=='object'||Array.isArray(answers)||Object.keys(answers).length!==8)
   throw err('Beantwoord alle acht quizvragen');
+ const original=bank(department,track);
+ const legacy=original.every(([id])=>Object.hasOwn(answers,id));
+ const questions=legacy?original:selectedRows(department,track,answers);
  const cleaned={};let correctCount=0;
  for(const [id,,options,correct] of questions){
   const value=answers[id];
@@ -146,7 +228,7 @@ export function evaluateApplicationAnswers(department,answers,track){
   cleaned[id]=value;
   if(value===correct)correctCount++;
  }
- return {version:versionFor(department,track),total:questions.length,correctCount,answers:cleaned};
+ return {version:legacy?versionFor(department,track):variedVersion(department,track),total:questions.length,correctCount,answers:cleaned};
 }
 const validText=(value,min,max,label)=>{
  if(typeof value!=='string'||value.trim().length<min||value.trim().length>max||
