@@ -379,7 +379,15 @@ function render(){
    const title=document.createElement('summary');title.textContent='Scenarioantwoord';
    const prompt=document.createElement('p');prompt.textContent=item.scenario.prompt;
    const answer=document.createElement('p');answer.className='note';answer.textContent=item.scenario.answer;
-   scenario.append(title,prompt,answer);card.append(scenario);
+   scenario.append(title,prompt,answer);
+   if(Array.isArray(item.scenarioCriteria)&&item.scenarioCriteria.length){
+    const heading=document.createElement('strong');heading.textContent='Beoordelingscriteria · menselijke beoordeling';
+    const list=document.createElement('ul');
+    for(const criterion of item.scenarioCriteria){const li=document.createElement('li');li.textContent=criterion;list.append(li)}
+    const explanation=document.createElement('p');explanation.textContent='Gebruik deze aandachtspunten bij de motivering en gespreksronde. Geen automatische scenarioscore of afwijzing.';
+    scenario.append(heading,list,explanation);
+   }
+   card.append(scenario);
   }
   if(item.quizSummary){
    const quiz=document.createElement('details');
