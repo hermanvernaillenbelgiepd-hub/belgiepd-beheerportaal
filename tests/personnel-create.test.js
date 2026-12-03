@@ -179,3 +179,30 @@ test('A-INP intake never grants officer promotion or unrestricted exceptional ap
  assert.equal(canAuthoriseExceptionalPoliceRank(officer,'politie'),false);
  assert.equal(canAuthoriseExceptionalPoliceRank(corps,'politie'),true);
 });
+
+import {parseTemporaryIntake,temporaryIntakePlan,temporaryIntakeReady} from '../src/temporary-call-intake.js';
+test('Verified temporary intake uses the same native identity before fixed-call eligibility',()=>{
+ const now=Date.parse('2026-12-03T10:00:00Z'),guild='123456789012345678';
+ const payload={eventId:'temporary-event-001',guildId:guild,discordId:person.discordId,
+  name:'Nieuwe Agent',temporaryCall:'112',observedAt:new Date(now).toISOString(),
+  source:'fivem-temporary-call-assigned'};
+ const input=parseTemporaryIntake(payload,guild,now);
+ assert.equal(input.call,'112');assert.equal(input.rank,'Agent');assert.equal(input.dept,'politie');
+ assert.equal(temporaryIntakePlan([],input),'create');
+ const existing={dept:'politie',personId:input.discordId,name:input.name,call:'S-112',status:'In opleiding'};
+ assert.equal(temporaryIntakePlan([existing],input),'existing');
+ for(const conflict of [
+  {...existing,call:'205'},{...existing,lifecycleState:'archived'},
+  {...existing,status:'GESCHORST'},{...existing,personId:'555555555555555555'},
+  {...existing,name:'Andere Agent',personId:'555555555555555555'}
+ ])assert.throws(()=>temporaryIntakePlan([conflict],input));
+ for(const bad of [{...payload,temporaryCall:'100'},{...payload,temporaryCall:'205'},
+  {...payload,rank:'Inspecteur'},{...payload,discordId:1234567890},
+  {...payload,observedAt:'2026-12-02T10:00:00Z'}])
+  assert.throws(()=>parseTemporaryIntake(bad,guild,now));
+ assert.equal(temporaryIntakeReady({}),false);
+ assert.equal(temporaryIntakeReady({...env,BPD_ENABLE_PERSONNEL_WRITES:'true',BPD_ENABLE_TEMPORARY_CALL_INTAKE:'true',
+  BPD_TEMPORARY_CALL_WEBHOOK_SECRET:'temporary-intake-test-key-of-sufficient-length'}),true);
+ assert.equal(temporaryIntakeReady({...env,BPD_ENABLE_PERSONNEL_WRITES:'true',BPD_ENABLE_TEMPORARY_CALL_INTAKE:'true',
+  BPD_TEMPORARY_CALL_WEBHOOK_SECRET:'short'}),false);
+});
