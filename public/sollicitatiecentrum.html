@@ -237,7 +237,11 @@ async function loadApplicationQuiz(dept,track){
  const key=track||dept;
  const active=()=>selectedDept===dept&&selectedTrack===key;
  if(quizBanks[key]){if(active())renderApplicationQuiz();return}
- if(active())$('applicationQuiz').textContent='Quizvragen laden…';
+ if(active()){
+  $('applicationQuiz').textContent='Quizvragen laden…';
+  $('applicationScenario').hidden=true;
+  $('applicationScenarioAnswer').value='';
+ }
  if(quizLoads[key])return;
  quizLoads[key]=true;
  try{
