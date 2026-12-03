@@ -154,3 +154,33 @@ test('randomized banks vary for every track, keep eight questions and preserve h
   assert.ok(variants.size>1,'Expected varied questions for '+track.id);
  }
 });
+
+test('randomized scenarios preserve exact server-owned prompt and reject cross-track references',async()=>{
+ const {scenarioReviewCriteria}=await import('../src/application-quiz.js');
+ const {applicationScenarioPrompts}=await import('../src/application-specialty-questions.js');
+ for(const [category,prompts] of Object.entries(applicationScenarioPrompts)){
+  const dept=category.startsWith('politie_')?'politie':category;
+  assert.equal(prompts.length,3);
+  assert.equal(new Set(prompts).size,3);
+  const legacy=publicApplicationQuestions(dept,category);
+  assert.equal(legacy.scenario,prompts[0]);
+  const bank=publicApplicationQuestions(dept,category,true);
+  assert.ok(bank.scenarioId.startsWith(category+'-v1-'));
+  assert.ok(!Object.hasOwn(bank,'scenarioCriteria'));
+  const base={trainingWilling:true,applicantName:'Roleplay Kandidaat',applicantAge:19,
+   introduction:'Ik ben een nieuwe speler. Ik speel graag samen. Ik luister naar anderen. Ik kan rustig communiceren. Ik volg graag opleidingen.',
+   followsYoungerLeader:true,respectsHierarchy:true,experienceLevel:'none',
+   quizAnswers:Object.fromEntries(bank.questions.map(q=>[q.id,q.options[0].value])),
+   scenarioAnswer:'Ik bespreek de afspraken eerst met alle betrokken spelers.'};
+  for(let i=0;i<prompts.length;i++){
+   const id=category+'-v1-'+(i+1);
+   const record=cleanInteractiveApplication({...base,scenarioId:id},dept,category);
+   assert.deepEqual(record.scenario,{id,prompt:prompts[i],answer:base.scenarioAnswer});
+   assert.equal(scenarioReviewCriteria(dept,category,record.scenario).length,4);
+  }
+  assert.equal(cleanInteractiveApplication(base,dept,category).scenario.prompt,prompts[0]);
+  assert.throws(()=>cleanInteractiveApplication({...base,scenarioId:'ander-v1-1'},dept,category),/Ongeldige scenarioreferentie/);
+  assert.throws(()=>cleanInteractiveApplication({...base,scenarioId:category+'-v1-9'},dept,category),/Ongeldige scenarioreferentie/);
+  assert.deepEqual(scenarioReviewCriteria(dept,category,{prompt:'onbekend'}),[]);
+ }
+});
