@@ -1047,6 +1047,17 @@ Andere accounts worden via Gebruikersbeheer beoordeeld. Vernieuw zo nodig je Dis
 </div>
 <div class="controls" style="margin-top:14px"><button id="promoteSave" type="submit">Promotie registreren</button></div>
 </form></section>
+<section id="azlsFunctionPanel" hidden style="border-top:1px solid #3b5374;margin-top:14px;padding-top:12px">
+<h3>AZLS · Functieverhoging / functiewijziging</h3>
+<p class="subtle">Wijzigt de officiële functie en het passende roepnummer in Firestore. Gebruik een bestaand geslaagd opleidingsresultaat bij klinische functieverhoging. Discord-rolcontrole blijft afzonderlijk.</p>
+<form id="azlsFunctionForm"><div class="grid">
+<div><label for="azlsFunctionFrom">Huidige functie</label><input id="azlsFunctionFrom" disabled></div>
+<div><label for="azlsFunctionTo">Nieuwe functie</label><select id="azlsFunctionTo" required></select></div>
+<div><label for="azlsFunctionCall">Nieuw vrij roepnummer</label><input id="azlsFunctionCall" maxlength="24" required placeholder="VPK-01"></div>
+<div><label for="azlsTrainingResult">Geslaagde opleiding</label><select id="azlsTrainingResult"></select></div>
+<div style="grid-column:1/-1"><label for="azlsFunctionReason">Motivering (20–500 tekens)</label><textarea id="azlsFunctionReason" minlength="20" maxlength="500" required></textarea></div>
+</div><p id="azlsFunctionState" role="status" class="subtle"></p><button id="azlsFunctionSave" type="submit">Functiewijziging bevestigen</button></form>
+</section>
 <section id="rankChangePanel" hidden style="display:none!important;border-top:1px solid #3b5374;margin-top:14px;padding-top:12px">
 <h3>Rangwissel of degradatie</h3>
 <p class="subtle">Alleen bevoegd Officierenkader of Korpsleiding. Kies de nieuwe rang én een passend vrij roepnummer. Deze actie vereist een motivering en wordt gelogd. Discord-rangrollen worden niet automatisch gewijzigd.</p>
@@ -2217,7 +2228,7 @@ function setupDossierTabs(){
     openDossierTab(button.dataset.openSheet);
     if(button.dataset.formalAction)startFormalRegistration(button.dataset.formalAction);
   });
-  panes.gegevens.append($('editForm'),$('promotionPanel'),$('rankChangePanel'));
+  panes.gegevens.append($('editForm'),$('promotionPanel'),$('rankChangePanel'),$('azlsFunctionPanel'));
   const source=$('staffDossierSection'),nodes=[...source.children];
   // Oude administratieve rubrieken horen niet onder Overzicht.
   let section='gegevens';
@@ -2275,7 +2286,8 @@ function setupDossierTabs(){
     ['gegevens','editForm'],
     ['gegevens','staffProfileForm'],
     ['movements','promotionPanel'],
-    ['movements','rankChangePanel']
+    ['movements','rankChangePanel'],
+    ['movements','azlsFunctionPanel']
   ];
   for(const [tile,form] of inlineForms){
     const cell=sheet.querySelector('[data-sheet-tile="'+tile+'"]');
@@ -6515,6 +6527,7 @@ async function showPerson(p){
   }
   const sameSelected=Boolean(selected&&selected.dept===p.dept&&selected.discordId===p.discordId);
   selected=p;$('panel').hidden=false;$('personTitle').textContent=p.name;
+  void loadAzlsFunction(p);
   void loadPersonnelLifecycle(p);
   void loadSivDossierNotice(p);
   displayServiceBadge($('dossierServiceBanner'),p.dept);
@@ -6626,6 +6639,41 @@ $('policeSeriesForm').onsubmit=async ev=>{
     expectedRevision:person.seriesRevision||0}
   });
   await load();notice('Reeks '+series+' geregistreerd; alle andere functies blijven ongewijzigd.');
+ }catch(e){notice(e.message,true)}finally{button.disabled=false}
+};
+async function loadAzlsFunction(person){
+ const panel=$('azlsFunctionPanel'),button=$('azlsFunctionSave');
+ panel.hidden=true;button.disabled=true;
+ if(person.dept!=='ambulance'||person.canChangeAzlsFunction!==true)return;
+ const key=person.dept+':'+person.discordId;
+ try{
+  const data=await request('/api/personnel/ambulance/'+encodeURIComponent(person.discordId)+'/azls-function');
+  if(selected?.dept+':'+selected?.discordId!==key)return;
+  $('azlsFunctionFrom').value=person.rank;
+  $('azlsFunctionTo').replaceChildren(option('','Kies een functie…'),...data.choices.map(x=>option(x.code,x.rank+' ('+x.code+')')));
+  $('azlsTrainingResult').replaceChildren(option('','Geen / niet vereist'),...data.training.map(x=>option(x.id,x.name+' · '+String(x.date||'').split('-').reverse().join('/'))));
+  $('azlsFunctionCall').value='';$('azlsFunctionReason').value='';
+  $('azlsFunctionState').textContent=data.roleReview==='pending_review'?'Discord-functierol nog te controleren.':'';
+  panel.hidden=!data.choices.length;button.disabled=panel.hidden;
+ }catch(e){if(selected?.dept+':'+selected?.discordId===key)notice('AZLS-functiewijziging: '+e.message,true)}
+}
+$('azlsFunctionTo').onchange=()=>{
+ const prefix=$('azlsFunctionTo').value;
+ const number=/\d{1,4}$/.exec(selected?.call||'')?.[0];
+ $('azlsFunctionCall').value=prefix&&number?prefix+'-'+number:'';
+};
+$('azlsFunctionForm').onsubmit=async ev=>{
+ ev.preventDefault();const p=selected;
+ if(p?.dept!=='ambulance'||p.canChangeAzlsFunction!==true)return;
+ const code=$('azlsFunctionTo').value,call=$('azlsFunctionCall').value.trim();
+ if(!confirm('Officiële functiewijziging voor '+p.name+' bevestigen? '+p.rank+' → '+code+' ('+call+'). Discord-rolcontrole volgt afzonderlijk.'))return;
+ const button=$('azlsFunctionSave');button.disabled=true;
+ try{
+  const data=await request('/api/personnel/ambulance/'+encodeURIComponent(p.discordId)+'/azls-function',{method:'POST',body:{
+   expectedRank:p.rank,expectedCall:p.call,expectedRevision:p.revision,newFunction:code,newCall:call,
+   trainingId:$('azlsTrainingResult').value||null,reason:$('azlsFunctionReason').value.trim()}});
+  await load();
+  notice(data.movement+' opgeslagen: '+data.rank+' · '+data.call+'. Discord-functierol nog te controleren.');
  }catch(e){notice(e.message,true)}finally{button.disabled=false}
 };
 $('rankChangeForm').onsubmit=async ev=>{

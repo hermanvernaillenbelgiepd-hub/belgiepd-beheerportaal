@@ -360,3 +360,52 @@ test('Self-intake atomically writes personnel, dossier and claim without grantin
   assert.equal(failed.commits(),0);
  }
 });
+
+import {AZLS_FUNCTIONS,canChangeAzlsFunction,validateAzlsChange,azlsTrainingMatches,azlsCallKey,azlsRoleReview} from '../src/azls-function-policy.js';
+import {saveAzlsFunction,azlsChangesEnabled} from '../src/azls-function-routes.js';
+import {ambulanceOrganogramRank} from '../public/assets/organogram-hierarchie-model.js';
+const azlsPerson={dept:'ambulance',personId:person.discordId,name:'Test Ambulancier',rank:'Ambulancier',call:'AMB-07',status:'Actief'};
+const azlsActor={discordId:'999999999999999999',uid:'discord:999999999999999999',name:'AZLS Test',role:'officierenkader',departments:['ambulance'],departmentRoles:{ambulance:'officierenkader'},dossierNativeDepartments:['ambulance'],dossierAllowedDepartments:['ambulance'],reportServiceRoles:{ambulanceAzls:true}};
+const azlsInput={expectedRank:'Ambulancier',expectedCall:'AMB-07',expectedRevision:0,newFunction:'VPK',newCall:'VPK-07',trainingId:'course1',reason:'Opleiding verpleegkundige succesvol afgerond'};
+test('AZLS official function change needs verified leadership, matching CALL and passed course',()=>{
+ assert.equal(canChangeAzlsFunction(azlsActor,azlsPerson),true);
+ assert.equal(canChangeAzlsFunction({...azlsActor,reportServiceRoles:{}},azlsPerson),false);
+ assert.equal(canChangeAzlsFunction({...azlsActor,portalDeveloperReadOnly:true},azlsPerson),false);
+ assert.equal(canChangeAzlsFunction(azlsActor,{...azlsPerson,personId:azlsActor.discordId}),false);
+ assert.equal(canChangeAzlsFunction(azlsActor,{...azlsPerson,lifecycleState:'archived'}),false);
+ assert.equal(validateAzlsChange(azlsInput,azlsPerson,azlsActor).next.rank,'Verpleegkundige');
+ assert.throws(()=>validateAzlsChange({...azlsInput,newCall:'AMB-07'},azlsPerson,azlsActor));
+ assert.throws(()=>validateAzlsChange({...azlsInput,trainingId:null},azlsPerson,azlsActor));
+ assert.throws(()=>validateAzlsChange({...azlsInput,newFunction:'DIRMED',newCall:'DIRMED-01'},azlsPerson,azlsActor));
+ const vpk=AZLS_FUNCTIONS.find(x=>x.code==='VPK');
+ assert.equal(azlsTrainingMatches({courseName:'Opleiding Verpleegkundige',result:'geslaagd'},vpk),true);
+ assert.equal(azlsTrainingMatches({courseName:'Verpleegkundige',result:'niet_geslaagd'},vpk),false);
+ assert.equal(azlsCallKey('VPK 007'),azlsCallKey('VPK-7'));
+ assert.equal(azlsRoleReview(vpk).desiredClinicalRoleId,'1309532437977497696');
+ assert.equal(azlsChangesEnabled({...nativeEnv,BPD_ENABLE_AZLS_FUNCTION_CHANGES:'true'}),true);
+});
+test('AZLS promotion changes authoritative roster, organogram and call claim without inventing training or roles',async()=>{
+ const id=azlsPerson.personId,key='ambulance_'+id,casePath='bpd_cases/'+key;
+ const editPath='bpd_personnel_edits/'+key,trainingPath='bpd_training/'+key+'/records/course1';
+ const claim='bpd_personnel_call_claims/'+personnelCallClaimId('ambulance','VPK-7');
+ const seed={['bpd_personnel_primary_baseline/'+key]:azlsPerson,
+ [casePath]:{createdAt:'original',rank:'Ambulancier',call:'AMB-07'},
+ [casePath+'/entries/old']:{type:'observatie',score:8},
+ [trainingPath]:{courseName:'Verpleegkundige',result:'geslaagd'}};
+ const db=fakeCallStore(seed);
+ const result=await saveAzlsFunction(db,[azlsPerson],azlsPerson,azlsInput,azlsActor);
+ assert.equal(result.rank,'Verpleegkundige');assert.equal(result.call,'VPK-07');
+ assert.equal(result.discordRolesChanged,false);assert.equal(db.commits(),1);
+ assert.equal(db.rows.get(casePath).createdAt,'original');assert.equal(db.rows.get(casePath+'/entries/old').score,8);
+ assert.deepEqual(db.rows.get(trainingPath),seed[trainingPath]);
+ assert.equal(db.rows.get(claim).discordId,id);
+ const next=mergePersonnelEdits([azlsPerson],[db.rows.get(editPath)])[0];
+ assert.equal(ambulanceOrganogramRank(next),'VPK');assert.equal(next.rank,'Verpleegkundige');
+ assert.equal(db.rows.get('bpd_azls_role_reviews/'+key).status,'pending_review');
+ assert.equal(db.rows.has('bpd_portal_users/'+id),false);
+ for(const conflict of [{...seed,[trainingPath]:{courseName:'Verpleegkundige',result:'niet_geslaagd'}},{...seed,[claim]:{dept:'ambulance',call:'VPK-7',discordId:azlsActor.discordId}}]){
+  const rejected=fakeCallStore(conflict);
+  await assert.rejects(()=>saveAzlsFunction(rejected,[azlsPerson],azlsPerson,azlsInput,azlsActor));
+  assert.equal(rejected.commits(),0);
+ }
+});

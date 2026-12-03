@@ -9,7 +9,16 @@ const retired=new Set(['archived','pending']);
 export const activeCallPersonnel=records=>(records||[]).filter(
   person=>!retired.has(String(person?.lifecycleState||'').toLowerCase())
 );
+// The same AZLS assignment may be formatted VPK-01, VPK 1 or VPK01.
+function azlsCanonicalCall(value){
+ const m=/^(DIR-?MED|HARTS|HVPK|HAMB|ARTS|VPK|AMB|STAG)[ ._-]?(\d{1,4})$/i.exec(String(value||'').trim());
+ return m?m[1].replace('-','').toUpperCase()+'-'+Number(m[2]):null;
+}
 export function sameServiceCall(dept,first,second){
+ if(dept==='ambulance'){
+  const a=azlsCanonicalCall(first),b=azlsCanonicalCall(second);
+  if(a&&b)return a===b;
+ }
   const normalized=s=>String(s||'').trim().toLocaleLowerCase('nl');
   if(dept==='politie'){
     const numeric=s=>/^(?:s[- ]?)?([1-9]\d{2})$/i.exec(String(s||'').trim())?.[1]||null;
@@ -23,6 +32,7 @@ export function callReservationRefs(db,dept,call){
   const store=db.collection('bpd_personnel_call_claims');
   const text=String(call||'').trim();
   add(store.doc(personnelCallClaimId(dept,text)));
+  if(dept==='ambulance'&&azlsCanonicalCall(text))add(store.doc(personnelCallClaimId(dept,azlsCanonicalCall(text))));
   if(dept==='politie'){
     const numeric=/^(?:S[- ]?)?([1-9]\d{2})$/i.exec(text)?.[1];
     if(numeric){
@@ -71,12 +81,13 @@ export function assignCallReservation(tx,db,inspection,dept,call,discordId,metad
   if(inspection.blocked.length)throw Error('Roepnummer is nog bezet of gereserveerd');
   const desired=primaryClaim(db,dept,call);
   const canonical=/^(?:S[- ]?)?([1-9]\d{2})$/i.exec(String(call||'').trim())?.[1];
+  const azls=dept==='ambulance'?azlsCanonicalCall(call):null;
   const also=dept==='politie'&&canonical?
-    primaryClaim(db,dept,canonical):null;
+    primaryClaim(db,dept,canonical):azls?primaryClaim(db,dept,azls):null;
   const chosen=new Set([desired.path,...(also?[also.path]:[])]);
   const at=metadata.updatedAt;
   const data=ref=>({dept,discordId,
-    call:also&&ref.path===also.path?canonical:call,
+    call:also&&ref.path===also.path?(azls||canonical):call,
     ...(ref.path===desired.path&&metadata.internalId!==undefined?
       {internalId:metadata.internalId}:{}),
     ...(at?{updatedAt:at}:{})});

@@ -249,6 +249,21 @@ export function installMemberDashboardRoutes(app,{getSnapshot,accessList,require
       return res.status(503).json({error:'De Discord-aanmelding kan nu niet gecontroleerd worden'});
     }
   }
+  // A promotion notice is personal: only the verified recipient can read it.
+  app.get('/api/member/azls-function-notices',memberIdentity,async(req,res)=>{
+    try{
+      const id=req.memberPortal.id;
+      const snapshot=await getFirestore().collection('bpd_azls_function_notices').doc(id)
+        .collection('events').orderBy('createdAt','desc').limit(30).get();
+      res.set('Cache-Control','private, no-store');
+      return res.json({rows:snapshot.docs.filter(d=>d.get('discordId')===id&&d.get('dept')==='ambulance').map(d=>{
+        const x=d.data();
+        return {id:d.id,movement:String(x.movement||'Functiewijziging').slice(0,50),rank:String(x.rank||'').slice(0,120),
+          call:String(x.call||'').slice(0,24),previousRank:String(x.previousRank||'').slice(0,120),
+          previousCall:String(x.previousCall||'').slice(0,24),createdAt:x.createdAt?.toDate?.()?.toISOString?.()||null};
+      })});
+    }catch(error){return res.status(503).json({error:'Persoonlijke AZLS-meldingen tijdelijk niet beschikbaar'});}
+  });
   app.get('/api/member/dashboard',memberIdentity,async(req,res)=>{
     try{
       const snapshot=await getSnapshot();

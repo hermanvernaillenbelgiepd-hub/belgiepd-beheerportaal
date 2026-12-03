@@ -31,8 +31,10 @@ import {fixedPoliceStartStatus,activateOnFixedCallLink} from './police-fixed-sta
 import {PERSONNEL_SPECIALIZATIONS_COLLECTION,INITIAL_POLICE_SPECIALTIES} from './specialization-policy.js';
 import {occupiedPoliceCalls,policeCallNumber,temporaryPoliceCall} from './callsign-utils.js';
 import {readTemporaryCallSuggestion,registerTemporaryIntake} from './temporary-call-intake.js';
+import {azlsChangesEnabled,installAzlsFunctionRoutes} from './azls-function-routes.js';
+import {azlsFunctionChoices,azlsFunction,ambulanceCall,azlsCallKey} from './azls-function-policy.js';
 import {readPoliceCallOccupation} from './police-call-availability.js';
-import {activeCallPersonnel,inspectCallReservation,assignCallReservation} from './personnel-call-ownership.js';
+import {activeCallPersonnel,inspectCallReservation,assignCallReservation,prepareCallRelease,releasePreparedCallClaims} from './personnel-call-ownership.js';
 import {canChangePoliceGrade,allowedPoliceGradeChoices,
   validatePoliceGradeChange,classifyPoliceGradeChange,policeOfficialRankLabel,
   policeGradeAuthorizationIssue} from './personnel-rank-policy.js';
@@ -46,6 +48,7 @@ function safeResponse(res,e){
 }
 function userError(status,message){return Object.assign(new Error(message),{publicStatus:status})}
 export function installPersonnelEditorRoutes(app,{requireUser,requireDossierUser=requireUser,getSnapshot}){
+  installAzlsFunctionRoutes(app,{requireUser:requireDossierUser,getSnapshot});
   const collection=()=>getFirestore().collection(PERSONNEL_EDITS_COLLECTION);
   const canEditSeries=(actor,person)=>{
     if(!isFixedPoliceAgent(person)||!canEditGeneralPersonnelInfo(actor,person)||
@@ -108,6 +111,7 @@ export function installPersonnelEditorRoutes(app,{requireUser,requireDossierUser
           canArchiveGlobally:canGloballyArchivePersonnel(req.bpd,p),
           canPromote,nextPromotionRank:canPromote?nextPoliceRank(p.rank):null,
           canChangeRank:canChangePoliceGrade(req.bpd,p),
+          canChangeAzlsFunction:azlsChangesEnabled()&&azlsFunctionChoices(req.bpd,p).length>0,
           series:displaySeries(p.seriesRaw??p.series,p.rank,p.dept,p.call),
           canChangeSeries:writes()&&canEditSeries(req.bpd,p),
           seriesRevision:p.policeSeriesRevision??0,status:p.status,
@@ -881,8 +885,14 @@ export function installPersonnelEditorRoutes(app,{requireUser,requireDossierUser
       if(proposed.name!==subject.name&&subject.dept!=='politie'&&
          snap.data.some(x=>x.dept==='politie'&&x.personId===subject.personId))
         throw userError(409,'Wijzig de centrale naam eerst in de politiefiche.');
+      if(subject.dept==='ambulance'&&proposed.call!==subject.call){
+        const official=azlsFunction(subject.rank),next=ambulanceCall(proposed.call);
+        if(official&&(!next||next.code!==official.code||next.number<1))
+          throw userError(400,'Gebruik AZLS-functiewijziging voor een ander functieprefix');
+      }
       if(snap.data.some(p=>p.dept===subject.dept&&p.personId!==subject.personId&&
-        p.call===proposed.call))throw userError(409,'Dit roepnummer wordt al gebruikt binnen deze hulpdienst');
+        (subject.dept==='ambulance'?azlsCallKey(p.call)===azlsCallKey(proposed.call):p.call===proposed.call)))
+        throw userError(409,'Dit roepnummer wordt al gebruikt binnen deze hulpdienst');
       if(subject.name===proposed.name&&subject.call===proposed.call&&subject.status===proposed.status)
         throw userError(409,'Er zijn geen wijzigingen ten opzichte van de huidige personeelsfiche');
       const ref=collection().doc(subject.dept+'_'+subject.personId);
@@ -900,6 +910,11 @@ export function installPersonnelEditorRoutes(app,{requireUser,requireDossierUser
         if(reserved.exists&&reserved.get('discordId')!==subject.personId)
           throw userError(409,'Dit roepnummer is intussen gereserveerd voor een ander personeelslid');
         const previousClaim=oldCall===proposed.call?reserved:await tx.get(oldClaim);
+        const azlsReservation=subject.dept==='ambulance'&&oldCall!==proposed.call?
+          await inspectCallReservation(tx,getFirestore(),subject.dept,proposed.call):null;
+        if(azlsReservation?.blocked.some(d=>d.get('discordId')!==subject.personId))
+          throw userError(409,'Dit AZLS-roepnummer is intussen gereserveerd');
+        const azlsRelease=azlsReservation?await prepareCallRelease(tx,getFirestore(),[{...subject,call:oldCall}]):[];
         // Only an explicit, authorised ACTIEF/50/50 status edit resolves a
         // pending leave-return CHECKING. All transaction reads precede writes.
         const checkRef=subject.leaveReturnChecking===true&&
@@ -925,9 +940,13 @@ export function installPersonnelEditorRoutes(app,{requireUser,requireDossierUser
           ...(current?.approvedRankEdit===true?{rank:current.rank,approvedRankEdit:true}:{}),
           dept:subject.dept,discordId:subject.personId,revision:revision+1,
           updatedAt:FieldValue.serverTimestamp(),updatedByUid:req.bpd.uid,updatedByDiscordId:req.bpd.discordId});
-        tx.set(newClaim,{discordId:subject.personId,dept:subject.dept,call:proposed.call,updatedAt:FieldValue.serverTimestamp()});
-        if(oldCall!==proposed.call&&previousClaim.exists&&previousClaim.get('discordId')===subject.personId)
-          tx.delete(oldClaim);
+        if(azlsReservation){
+          assignCallReservation(tx,getFirestore(),{...azlsReservation,blocked:[]},subject.dept,proposed.call,subject.personId,{updatedAt:FieldValue.serverTimestamp()});
+          releasePreparedCallClaims(tx,azlsRelease.filter(ref=>!azlsReservation.docs.some(d=>d.ref.path===ref.path)));
+        }else{
+          tx.set(newClaim,{discordId:subject.personId,dept:subject.dept,call:proposed.call,updatedAt:FieldValue.serverTimestamp()});
+          if(oldCall!==proposed.call&&previousClaim.exists&&previousClaim.get('discordId')===subject.personId)tx.delete(oldClaim);
+        }
         tx.create(audit,{previous,next,revision:revision+1,reason:proposed.reason,
           actorUid:req.bpd.uid,actorDiscordId:req.bpd.discordId,
           at:FieldValue.serverTimestamp()});
