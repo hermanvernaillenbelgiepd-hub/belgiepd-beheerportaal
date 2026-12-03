@@ -31,6 +31,8 @@ import {fixedPoliceStartStatus,activateOnFixedCallLink} from './police-fixed-sta
 import {PERSONNEL_SPECIALIZATIONS_COLLECTION,INITIAL_POLICE_SPECIALTIES} from './specialization-policy.js';
 import {occupiedPoliceCalls,policeCallNumber,temporaryPoliceCall} from './callsign-utils.js';
 import {readTemporaryCallSuggestion,registerTemporaryIntake} from './temporary-call-intake.js';
+import {azlsChangesEnabled,installAzlsFunctionRoutes} from './azls-function-routes.js';
+import {azlsFunctionChoices} from './azls-function-policy.js';
 import {readPoliceCallOccupation} from './police-call-availability.js';
 import {activeCallPersonnel,inspectCallReservation,assignCallReservation} from './personnel-call-ownership.js';
 import {canChangePoliceGrade,allowedPoliceGradeChoices,
@@ -46,6 +48,7 @@ function safeResponse(res,e){
 }
 function userError(status,message){return Object.assign(new Error(message),{publicStatus:status})}
 export function installPersonnelEditorRoutes(app,{requireUser,requireDossierUser=requireUser,getSnapshot}){
+  installAzlsFunctionRoutes(app,{requireUser:requireDossierUser,getSnapshot});
   const collection=()=>getFirestore().collection(PERSONNEL_EDITS_COLLECTION);
   const canEditSeries=(actor,person)=>{
     if(!isFixedPoliceAgent(person)||!canEditGeneralPersonnelInfo(actor,person)||
@@ -108,6 +111,7 @@ export function installPersonnelEditorRoutes(app,{requireUser,requireDossierUser
           canArchiveGlobally:canGloballyArchivePersonnel(req.bpd,p),
           canPromote,nextPromotionRank:canPromote?nextPoliceRank(p.rank):null,
           canChangeRank:canChangePoliceGrade(req.bpd,p),
+          canChangeAzlsFunction:azlsChangesEnabled()&&azlsFunctionChoices(req.bpd,p).length>0,
           series:displaySeries(p.seriesRaw??p.series,p.rank,p.dept,p.call),
           canChangeSeries:writes()&&canEditSeries(req.bpd,p),
           seriesRevision:p.policeSeriesRevision??0,status:p.status,
