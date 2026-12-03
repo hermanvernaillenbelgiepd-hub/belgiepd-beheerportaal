@@ -415,6 +415,13 @@ function render(){
    const note=document.createElement('p');note.className='note';note.textContent=item.interviewNotes;
    internal.append(summary,note);card.append(internal);
   }
+  if(item.status==='accepted'&&['politie_motard','politie_k9','politie_rago','politie_dispatch'].includes(item.track)){
+   const stageInfo=document.createElement('p');stageInfo.className='note';
+   stageInfo.textContent=item.stageIntegrated===true?
+    'Stagekoppeling geregistreerd bij aanvaarding. Raadpleeg het personeelsdossier voor de actuele opleidingsstatus.':
+    'Geen automatische stagekoppeling geregistreerd. De aanvaarding alleen verleent geen specialisatie of Discord-rol.';
+   card.append(stageInfo);
+  }
   if(item.decisionReason){
    const previous=document.createElement('small');
    previous.textContent=(item.status==='conditional'?'Voorwaarden en motivering: ':'Laatste beslissing: ')+item.decisionReason;card.append(previous);
