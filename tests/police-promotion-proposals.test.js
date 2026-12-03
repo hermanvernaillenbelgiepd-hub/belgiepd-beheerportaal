@@ -56,7 +56,7 @@ test('police proposal submission, audit and approval are linked by the SAME orig
  assert.match(approval,/tx\.update\(caseRef,\{proposalStatus:status/);
  assert.match(approval,/source:'approved-promotion-proposal'/);
  assert.match(approval,/tx\.set\(editRef,\{dept:'politie'/);
- assert.match(approval,/oldClaim\.id!==newClaim\.id/);
+ assert.match(approval,/releasePreparedCallClaims\(tx,release/);
  assert.match(approval,/approvedRankEdit:true/);
  assert.match(approval,/canChangePoliceGrade\(req\.bpd,person\)/);
  assert.match(approval,/current\.get\('status'\)!=='pending'/);
@@ -282,4 +282,15 @@ test('the real personnel module script parses after the select replaces the data
    input:match[1],encoding:'utf8',timeout:10000});
   assert.equal(parsed.status,0,parsed.stderr);
  }
+});
+
+test('Promotion archive and post-commit confirmation preserve both dossier and decision',()=>{
+ const route=read('src/police-promotion-routes.js'),ui=read('public/meldingen.html');
+ assert.match(route,/promotionOriginalGradeMatches/);
+ assert.match(route,/rosterConfirmed=updated.rank===result.rank/);
+ assert.match(route,/tx.update\(lifeRef,\{reentryCall:input.newCall\}\)/);
+ assert.ok(route.includes("where('status','in',['approved','rejected'])"));
+ assert.ok(route.includes('decisionSupplements:supplements'));
+ assert.ok(ui.includes('window.location.assign(dossier.href)'));
+ assert.ok(ui.includes('policePromotionArchive'));
 });

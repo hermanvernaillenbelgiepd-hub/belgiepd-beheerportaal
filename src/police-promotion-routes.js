@@ -8,6 +8,9 @@ import {PERSONNEL_ACTIVITY_COLLECTION} from './personnel-activity.js';
 import {personnelDataEnabled} from './personnel-create.js';
 import {mayWriteManagement} from './management-utils.js';
 import {canReadPersonnelSubject} from './personnel-editor-policy.js';
+import {PERSONNEL_LIFECYCLE_COLLECTION} from './personnel-lifecycle-policy.js';
+import {isRetired} from './dossier-retirement-policy.js';
+import {inspectCallReservation,assignCallReservation,prepareCallRelease,releasePreparedCallClaims} from './personnel-call-ownership.js';
 
 // A proposal never changes grade, callsign, Discord roles or specialties.
 // The approval is a single Firestore transaction and creates one effective movement.
@@ -74,7 +77,12 @@ const exactSubject=(snapshot,id)=>{
  if(matches.length!==1)throw fail(409,'Politiepersoneelsfiche is niet eenduidig');
  return matches[0];
 };
-export function installPolicePromotionRoutes(app,{requireUser,getSnapshot}){
+export function promotionOriginalGradeMatches(proposal,person){
+ const previous=policeSubjectGradeOption({rank:proposal.currentRank,call:proposal.subjectCall||person.call});
+ const actual=policeSubjectGradeOption(person);
+ return Boolean(previous&&actual&&previous.grade===actual.grade&&policeCallNumber(proposal.subjectCall||person.call)===policeCallNumber(person.call));
+}
+export function installPolicePromotionRoutes(app,{requireUser,getSnapshot,onPersonnelChanged=()=>{}}){
  const db=()=>getFirestore();
  const effectivePromotionEnabled=()=>personnelDataEnabled(process.env)&&
   process.env.BPD_ENABLE_PERSONNEL_WRITES==='true'&&
@@ -141,7 +149,7 @@ export function installPolicePromotionRoutes(app,{requireUser,getSnapshot}){
       (choices.includes(nextPromotionRank(current.rank))?nextPromotionRank(current.rank):choices[0]);
     pending.push({id:row.id,discordId:id,name:person.name,call:person.call,
      currentRank:person.rank,series:person.series||'',
-     proposedRank:data.proposedRank,details:String(data.details||'').slice(0,4000),
+     proposedRank:data.proposedRank,originalRank:data.currentRank||person.rank,obsolete:!promotionOriginalGradeMatches(data,person),details:String(data.details||'').slice(0,4000),
      proposedBy:String(data.proposedByName||'Bevoegd kader').slice(0,120),
      eventDate:data.eventDate,createdAt:data.createdAt?.toDate?.()?.toISOString?.()||null,
      choices,suggestedRank:suggested,suggestedCall:recommendedPromotionCall(suggested,used)});
@@ -149,6 +157,51 @@ export function installPolicePromotionRoutes(app,{requireUser,getSnapshot}){
    pending.sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||'')));
    res.set('Cache-Control','private, no-store');
    return res.json({pending,limited:rows.size===150});
+  }catch(e){return respond(res,e)}
+ });
+ // Processed proposals are archived by status, never physically removed.
+ app.get('/api/police-promotions/archive',requireUser,async(req,res)=>{
+  try{
+   const roster=await getSnapshot({forceRefresh:true,includeArchived:true});
+   if(roster.stale)throw fail(503,'Personeelsbron niet actueel');
+   const rows=await proposals().where('status','in',['approved','rejected']).limit(501).get();
+   const archive=[];
+   for(const d of rows.docs){
+    const x=d.data(),matches=roster.data.filter(p=>p.dept==='politie'&&p.personId===x.discordId);
+    if(matches.length!==1||!canChangePoliceGrade(req.bpd,matches[0]))continue;
+    archive.push({id:d.id,discordId:x.discordId,name:matches[0].name,call:matches[0].call,
+     status:x.status,originalRank:x.currentRank,proposedRank:x.proposedRank,approvedRank:x.approvedRank||null,approvedCall:x.approvedCall||null,
+     proposedBy:x.proposedByName||'Bevoegd kader',details:String(x.details||'').slice(0,4000),eventDate:x.eventDate,
+     decisionReason:x.decisionReason||'',decidedBy:x.decidedByName||x.decidedByDiscordId||'',decidedAt:x.decidedAt?.toDate?.()?.toISOString?.()||null,
+     supplements:Array.isArray(x.supplements)?x.supplements.slice(-20).map(n=>({text:n.text,by:n.byName,date:n.date})):[]});
+   }
+   archive.sort((a,b)=>String(b.decidedAt||'').localeCompare(String(a.decidedAt||'')));
+   res.set('Cache-Control','private, no-store');return res.json({archive,limited:rows.size>500});
+  }catch(e){return respond(res,e)}
+ });
+ app.post('/api/police-promotions/:id/supplement',requireUser,async(req,res)=>{
+  try{
+   const id=String(req.params.id||''),note=typeof req.body?.note==='string'?req.body.note.trim():'';
+   if(!validRef(id)||note.length<5||note.length>1000||/[<>\x00-\x1f\x7f]/.test(note))throw fail(400,'Aanvulling moet 5–1000 tekens bevatten');
+   const ref=proposals().doc(id),initial=await ref.get(),discordId=initial.get('discordId');
+   if(!initial.exists||!['approved','rejected'].includes(initial.get('status'))||!validId(discordId))throw fail(409,'Geen afgehandeld voorstel');
+   const roster=await getSnapshot({forceRefresh:true,includeArchived:true});
+   if(roster.stale)throw fail(503,'Personeelsbron niet actueel');
+   const person=exactSubject(roster,discordId);
+   if(!canChangePoliceGrade(req.bpd,person))throw fail(403,'Geen bevoegdheid');
+   const store=db(),caseRef=store.collection('bpd_cases').doc('politie_'+discordId).collection('entries').doc(id);
+   await store.runTransaction(async tx=>{
+    const [current,entry]=await Promise.all([tx.get(ref),tx.get(caseRef)]);
+    if(!['approved','rejected'].includes(current.get('status'))||current.get('discordId')!==discordId||
+      !entry.exists||isRetired(entry.data())||entry.get('type')!=='promotievoorstel'||entry.get('proposalStatus')!==current.get('status'))throw fail(409,'Dossier en besluit vereisen controle');
+    const notes=Array.isArray(current.get('supplements'))?current.get('supplements'):[];
+    if(notes.length>=20)throw fail(409,'Maximum bereikt; voeg verdere toelichting toe in het dossier');
+    const item={text:note,byDiscordId:req.bpd.discordId,byName:req.bpd.name||'Bevoegd kader',date:new Date().toISOString()};
+    const at=FieldValue.serverTimestamp(),supplements=[...notes,item];
+    tx.update(ref,{supplements,updatedAt:at});tx.update(caseRef,{decisionSupplements:supplements,modifiedAt:at});
+    tx.create(ref.collection('audit').doc(),{action:'supplement',...item,at});
+    tx.create(caseRef.collection('audit').doc(),{action:'promotion_supplement',...item,at});
+   });return res.json({saved:true});
   }catch(e){return respond(res,e)}
  });
  app.post('/api/police-promotions/:id/decision',requireUser,async(req,res)=>{
@@ -167,7 +220,7 @@ export function installPolicePromotionRoutes(app,{requireUser,getSnapshot}){
    if(!canChangePoliceGrade(req.bpd,person))
     throw fail(403,'Alleen bevoegd Officierenkader of Korpsleiding mag goedkeuren');
    if(req.bpd.discordId===discordId)throw fail(403,'Eigen promotie goedkeuren is niet toegestaan');
-   if(input.decision==='approve'&&initial.get('currentRank')!==person.rank)
+   if(input.decision==='approve'&&!promotionOriginalGradeMatches(initial.data(),person))
     throw fail(409,'Rang is sinds indiening veranderd. Het verouderde voorstel kan worden afgewezen');
    const before=policeSubjectGradeOption(person),after=policeRankByName(input.newRank);
    const allowed=allowedPoliceGradeChoices(req.bpd);
@@ -192,27 +245,33 @@ export function installPolicePromotionRoutes(app,{requireUser,getSnapshot}){
       .doc(personnelCallClaimId('politie',person.call)):null;
    const reservation=input.decision==='approve'?store.collection('bpd_callsign_reservations')
       .doc(input.newCall):null;
+   const lifeRef=store.collection(PERSONNEL_LIFECYCLE_COLLECTION).doc('politie_'+discordId);
    const at=FieldValue.serverTimestamp();
    const result=await store.runTransaction(async tx=>{
-    const [current,entry,edit,newHold,oldHold,fixed]=await Promise.all([
+    const [current,entry,edit,newHold,oldHold,fixed,life]=await Promise.all([
       tx.get(proposalRef),tx.get(caseRef),tx.get(editRef),
       newClaim?tx.get(newClaim):null,
       oldClaim&&newClaim.id!==oldClaim.id?tx.get(oldClaim):null,
-      reservation?tx.get(reservation):null
+      reservation?tx.get(reservation):null,tx.get(lifeRef)
     ]);
     if(!current.exists||current.get('status')!=='pending'||
       current.get('discordId')!==discordId)throw fail(409,'Voorstel werd intussen behandeld');
-    if(!entry.exists||entry.get('type')!=='promotievoorstel'||
+    if(!entry.exists||isRetired(entry.data())||entry.get('type')!=='promotievoorstel'||
       entry.get('proposalStatus')!=='pending')
       throw fail(409,'Het oorspronkelijke voorstel is niet meer geldig');
     if(input.decision==='approve'){
       const data=edit.data()||{},revision=Number.isSafeInteger(data.revision)?data.revision:0;
+      if(['archived','pending'].includes(life.get('state')))throw fail(409,'Dienstverband is niet actief');
+      if(!promotionOriginalGradeMatches(current.data(),person))throw fail(409,'Voorstel is verouderd; wijs het gemotiveerd af');
       if((data.approvedRankEdit===true&&data.rank!==person.rank)||
-        (data.call&&data.call!==person.call))
+        ((life.get('reentryCall')||data.call)&&policeCallNumber(life.get('reentryCall')||data.call)!==policeCallNumber(person.call)))
         throw fail(409,'De personeelsfiche is intussen gewijzigd. Vernieuw eerst');
       if(newHold?.exists&&newHold.get('discordId')!==discordId||
          fixed?.exists&&fixed.get('discordId')!==discordId)
         throw fail(409,'Roepnummer is intussen bezet of gereserveerd');
+      const shared=await inspectCallReservation(tx,store,'politie',input.newCall);
+      if(shared.blocked.some(d=>d.get('discordId')!==discordId))throw fail(409,'Roepnummer intussen gereserveerd');
+      const release=await prepareCallRelease(tx,store,[person]);
       // Preserve the existing series for ALL grade changes; in particular
       // Aspirant Inspecteur -> Inspecteur stays in the same basiskaderreeks.
       tx.set(editRef,{dept:'politie',discordId,
@@ -220,9 +279,10 @@ export function installPolicePromotionRoutes(app,{requireUser,getSnapshot}){
         rank:input.newRank,call:input.newCall,approvedRankEdit:true,
         revision:revision+1,updatedAt:at,
         updatedByUid:req.bpd.uid,updatedByDiscordId:req.bpd.discordId},{merge:true});
-      tx.set(newClaim,{dept:'politie',discordId,call:input.newCall,updatedAt:at});
-      if(oldClaim.id!==newClaim.id&&oldHold?.exists&&oldHold.get('discordId')===discordId)
-        tx.delete(oldClaim);
+      assignCallReservation(tx,store,{...shared,blocked:[]},'politie',input.newCall,discordId,{updatedAt:at});
+      releasePreparedCallClaims(tx,release.filter(ref=>!shared.docs.some(d=>d.ref.path===ref.path)));
+      if(life.get('reentryCall'))tx.update(lifeRef,{reentryCall:input.newCall});
+      tx.set(caseRoot,{dept:'politie',discordId,name:person.name,rank:input.newRank,call:input.newCall,updatedAt:at},{merge:true});
       tx.create(editRef.collection('audit').doc(),{
         action:'promotion',source:'approved_promotion_proposal',
         proposalId:id,previousRank:person.rank,newRank:input.newRank,
@@ -260,11 +320,11 @@ export function installPolicePromotionRoutes(app,{requireUser,getSnapshot}){
     }
     const status=input.decision==='approve'?'approved':'rejected';
     tx.update(proposalRef,{status,decidedAt:at,decidedByDiscordId:req.bpd.discordId,
-      decisionReason:input.reason,
+      decisionReason:input.reason,decidedByName:req.bpd.name||'Bevoegd kader',updatedAt:at,
       ...(status==='approved'?{approvedRank:input.newRank,approvedCall:input.newCall,
         movementEntryId:eventRef.id}:{})});
     tx.update(caseRef,{proposalStatus:status,
-      decisionReason:input.reason,decidedByDiscordId:req.bpd.discordId,
+      decisionReason:input.reason,decidedByDiscordId:req.bpd.discordId,decidedByName:req.bpd.name||'Bevoegd kader',
       decidedAt:at,...(status==='approved'?{
         effectiveRank:input.newRank,effectiveCall:input.newCall,
         approvedMovementEntryId:eventRef.id}:{})});
@@ -274,8 +334,16 @@ export function installPolicePromotionRoutes(app,{requireUser,getSnapshot}){
     return {approved:status==='approved',status,rank:input.newRank||null,
       call:input.newCall||null,entryId:status==='approved'?eventRef.id:null};
    });
+   let rosterConfirmed=null;
+   if(result.approved){
+    onPersonnelChanged();
+    try{
+     const fresh=await requireCurrent(),updated=exactSubject(fresh,discordId);
+     rosterConfirmed=updated.rank===result.rank&&policeCallNumber(updated.call)===policeCallNumber(result.call);
+    }catch{rosterConfirmed=false}
+   }
    res.set('Cache-Control','private, no-store');
-   return res.json({saved:true,...result,discordRolesChanged:false,
+   return res.json({saved:true,...result,rosterConfirmed,dossierUrl:'/dossiercentrum.html?'+new URLSearchParams({dept:'politie',discordId}),discordRolesChanged:false,
      manualDiscordRoleReview:result.approved,
      semiAnonymousAutomatic:result.approved&&input.number>=400});
   }catch(e){return respond(res,e)}
