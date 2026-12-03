@@ -1404,7 +1404,16 @@ placeholder="Bijvoorbeeld: K9-IO afgerond, geslaagd na opleiding en goedgekeurd 
 <div id="formalLinkedField" style="grid-column:1/-1" hidden>
   <label for="formalLinkedColleague">Observatie ook tonen in dossier van collega (optioneel)</label>
   <select id="formalLinkedColleague"><option value="">Niet koppelen</option></select>
-  <small>Dit is een leesbare koppeling, geen tweede observatiescore. Bestaande dossierrechten blijven gelden.</small>
+  <div id="formalSeparateScoreOption" hidden style="margin-top:8px">
+    <label style="display:flex;gap:8px;align-items:center;cursor:pointer">
+      <input id="formalSeparateScore" type="checkbox" style="width:auto"> Koppelrijder afzonderlijk beoordelen
+    </label>
+    <div id="formalLinkedScoreField" hidden>
+      <label id="formalLinkedScoreLabel" for="formalLinkedScore">Observatiescore koppelrijder (0–10)</label>
+      <input id="formalLinkedScore" type="number" min="0" max="10" step="1" placeholder="0–10">
+    </div>
+  </div>
+  <small>Zonder vinkje blijft dit een leesbare koppeling. Met vinkje telt de eigen score van de koppelrijder mee in diens gemiddelde.</small>
 </div>
 <div id="historicalObservationField" style="grid-column:1/-1" hidden>
   <label style="display:flex;gap:9px;align-items:center;cursor:pointer">
@@ -3418,6 +3427,22 @@ const staffNotesLabels={opleiding:'Opleiding',begeleiding:'Begeleiding',
 /* Dezelfde categoriebevoegdheden als de kaderregister-API:
    het formulier is alleen een andere weergave van bestaande registraties. */
 let casePermissions=null,registrationCaseFallback=null;
+function syncLinkedObservationScore(){
+ const available=!$('formalLinkedField').hidden&&Boolean($('formalLinkedColleague').value)&&!formalEditId;
+ $('formalSeparateScoreOption').hidden=!available;
+ if(!available)$('formalSeparateScore').checked=false;
+ const active=available&&$('formalSeparateScore').checked;
+ $('formalLinkedScoreField').hidden=!active;
+ $('formalLinkedScore').required=active;
+ $('formalLinkedScore').disabled=!active;
+ if(!active)$('formalLinkedScore').value='';
+ const name=$('formalLinkedColleague').selectedOptions[0]?.textContent||'Koppelrijder';
+ $('formalLinkedScoreLabel').textContent='Observatiescore '+name+' (0–10)';
+}
+$('formalLinkedColleague').onchange=()=>{
+ $('formalSeparateScore').checked=false;$('formalLinkedScore').value='';syncLinkedObservationScore();
+};
+$('formalSeparateScore').onchange=syncLinkedObservationScore;
 function populateLinkedColleagues(){
  if(!selected)return;
  const known=new Map();
@@ -3435,6 +3460,7 @@ function populateLinkedColleagues(){
      ...people.map(p=>option(p.discordId,(p.call||'—')+' · '+p.name)));
    if(known.has(before))field.value=before;
  }
+ syncLinkedObservationScore();
 }
 let dateWarningSerial=0,dateWarningTimer=null,dateToastTimer=null,shownDateKey='';
 $('dossierDateToastClose').onclick=()=>{
@@ -4128,7 +4154,7 @@ function sheetSetRows(group,rows,toCells,empty='Geen registraties gevonden.',lim
   const append=(mount,row)=>{
     if((group==='observations'||group==='formal')&&row.type==='observatie'){
       const {element,content}=createObservationDisclosure({
-        title:(row.eventDate||'Datum onbekend')+' · '+(row.linked?'Gekoppelde observatie':'Observatie'),
+        title:(row.eventDate||'Datum onbekend')+' · '+(row.linked?(row.linkedOwnScore?'Gekoppelde observatie · eigen score':'Gekoppelde observatie · referentiescore'):'Observatie'),
         score:row.linked===true?row.linkedScore:row.score,
         details:row.details??row.description??'Geen omschrijving',
         attribution:dossierRecordByline(row)||dossierAuthorLine(row)
@@ -5188,6 +5214,7 @@ function formalSanctionOptions(){
 function updateFormalFields(){
   const dept=selected?.dept;
   $('formalLinkedField').hidden=$('formalType').value!=='observatie'||Boolean(formalEditId);
+  syncLinkedObservationScore();
   const observation=Boolean(formalPermissions?.observationDepartments?.includes(dept));
   const sanction=Boolean(formalPermissions?.sanctionDepartments?.includes(dept));
   const isSanction=$('formalType').value==='sanctie';
@@ -5426,6 +5453,11 @@ $('staffFormalForm').onsubmit=async event=>{
     if(!Number.isInteger(score)||score<0||score>10)
       return notice('Kies een observatiescore van 0 tot 10 (0 = DEGRADATIE).',true);
     data.score=score;
+    if(data.linkedColleagueId&&$('formalSeparateScore').checked){
+      const raw=$('formalLinkedScore').value.trim(),linked=raw===''?NaN:Number(raw);
+      if(!Number.isInteger(linked)||linked<0||linked>10)return notice('Kies voor de koppelrijder een aparte score van 0 tot 10.',true);
+      data.linkedColleagueScore=linked;
+    }
   }
   if(isSanction){
     if(!$('historicalObservationField').hidden&&$('historicalObservationCheck').checked){
@@ -5492,7 +5524,7 @@ $('staffFormalForm').onsubmit=async event=>{
 
 function attachObservationEditButton(container,row){
   if(!dossierCanRetire||!formalPermissions?.writesEnabled||
-    !formalPermissions?.observationDepartments?.includes(selected?.dept)||!row?.id)return;
+    !formalPermissions?.observationDepartments?.includes(selected?.dept)||!row?.id||row.linked===true)return;
   const edit=document.createElement('button');edit.type='button';edit.className='alt small';
   edit.textContent='Observatie wijzigen';edit.onclick=()=>openFormalEdit(row);
   const audit=document.createElement('button');audit.type='button';audit.className='alt small';
@@ -5572,7 +5604,7 @@ async function loadStaffFormalRecords(p,key){
       const title=document.createElement('strong');
       const date=row.eventDate||row.createdAt||'Datum onbekend';
       title.textContent=(row.type==='sanctie'?'Sanctie · '+String(row.sanctionType||'onbekend'):
-        row.linked?'Gekoppelde observatie':'Observatie')+' · '+date+(row.testRecord===true?' · TEST':'')+
+        row.linked?(row.linkedOwnScore?'Gekoppelde observatie · eigen score':'Gekoppelde observatie · referentiescore'):'Observatie')+' · '+date+(row.testRecord===true?' · TEST':'')+
         (row.status==='ingetrokken'?' · INGETROKKEN':'');
       const author=document.createElement('span');author.className='subtle';author.style.display='block';
       author.textContent=(row.historicalImport&&row.type==='observatie'?
