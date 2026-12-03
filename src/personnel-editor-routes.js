@@ -30,7 +30,7 @@ import {reservePoliceSeriesWithinTransaction} from './police-series-store.js';
 import {fixedPoliceStartStatus,activateOnFixedCallLink} from './police-fixed-status-policy.js';
 import {PERSONNEL_SPECIALIZATIONS_COLLECTION,INITIAL_POLICE_SPECIALTIES} from './specialization-policy.js';
 import {occupiedPoliceCalls,policeCallNumber,temporaryPoliceCall} from './callsign-utils.js';
-import {readTemporaryCallSuggestion} from './temporary-call-intake.js';
+import {readTemporaryCallSuggestion,registerTemporaryIntake} from './temporary-call-intake.js';
 import {readPoliceCallOccupation} from './police-call-availability.js';
 import {activeCallPersonnel,inspectCallReservation,assignCallReservation} from './personnel-call-ownership.js';
 import {canChangePoliceGrade,allowedPoliceGradeChoices,
@@ -228,6 +228,20 @@ export function installPersonnelEditorRoutes(app,{requireUser,requireDossierUser
        return error(res,409,'Roepnummer '+numeric+' is reeds toegekend in Politie');
       const store=getFirestore();
       const pending=!proposed.discordId;
+      // Linked temporary intake shares the same atomic dossier/reservation and
+      // audit path as Discord self-registration. No extra rights are granted.
+      if(tempNumber&&!pending){
+       const fixture=process.env.BPD_TEST_FIXTURES==='true'&&process.env.FIREBASE_PROJECT_ID==='belgiepd-test';
+       if(!fixture&&snap.source!=='firestore-primary')return error(res,503,'Primaire personeelsbron ontbreekt');
+       const registrar=snap.data.find(p=>p.dept==='politie'&&p.personId===req.bpd.discordId);
+       try{
+        const result=await registerTemporaryIntake(store,{...proposed,call:tempNumber,
+         eventId:'cadre-'+proposed.discordId,observedAt:new Date().toISOString()},snap.data,
+         {cadre:{uid:req.bpd.uid,discordId:req.bpd.discordId,name:registrar?.name,call:registrar?.call}});
+        if(!result.created)return error(res,409,'Dit personeelsdossier bestaat al');
+        return res.status(201).json({created:true,pending:false,series:null,internalId:null,discordId:proposed.discordId,dept:proposed.dept});
+       }catch(e){if(e.status)return error(res,e.status,e.message);throw e}
+      }
       const ref=pending?store.collection(PENDING_PERSONNEL_COLLECTION).doc():
         store.collection(CREATED_PERSONNEL_COLLECTION).doc(proposed.dept+'_'+proposed.discordId);
       // Treat all spellings as a single reservation family, without guessing

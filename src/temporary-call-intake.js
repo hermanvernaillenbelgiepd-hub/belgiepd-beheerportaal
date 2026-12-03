@@ -12,6 +12,7 @@ import {DC_TRANSFER_ALIASES,DC_TRANSFER_TARGETS} from './dc-id-transfer-policy.j
 import {brusselsDay} from './activity-return-policy.js';
 import {temporaryPoliceCall,preferredFreeCall} from './callsign-utils.js';
 import {verifiedDiscordIdentity} from './user-access.js';
+import {discordSessionFresh} from './portal-session-policy.js';
 import {callHeldByArchivedMember} from './police-call-availability.js';
 
 const ID=/^\d{15,22}$/;
@@ -70,6 +71,7 @@ export function temporarySelfReady(env=process.env){
  return env.BPD_ENABLE_TEMPORARY_SELF_REGISTRATION==='true'&&personnelCreationEnabled(env);
 }
 export function temporarySelfIdentity(decoded,member,guild,now=Date.now()){
+ if(!discordSessionFresh(decoded,now))return null;
  const id=verifiedDiscordIdentity(decoded,member,guild,now,15*60000);
  if(!id||!member.roleIds.includes(POLICE_MEMBER_ROLE))return null;
  const name=String(member.username||'').trim();
@@ -83,7 +85,7 @@ export function selectTemporaryCall(records,claims=[],requests=[]){
  }
  for(const claim of claims){
   const n=temporaryPoliceCall(claim.call);
-  if(n&&!callHeldByArchivedMember(claim,records))used.add(Number(n));
+  if(n&&(claim.temporaryReservation===true||!callHeldByArchivedMember(claim,records)))used.add(Number(n));
  }
  for(const r of requests){
   const n=temporaryPoliceCall(r.temporaryCall);
@@ -98,9 +100,9 @@ export async function readTemporaryCallSuggestion(db,records){
   db.collection('bpd_temporary_call_reservations').get(),
   db.collection('bpd_callsign_requests').get()
  ]);
- const claims=[...manual.docs,...fixed.docs,...temp.docs].map(d=>({
+ const claims=[...manual.docs,...fixed.docs].map(d=>({
   call:d.get('call')??d.id,discordId:d.get('discordId')
- }));
+ })).concat(temp.docs.map(d=>({call:d.id,discordId:d.get('discordId'),temporaryReservation:true})));
  return selectTemporaryCall(records,claims,requests.docs.map(d=>d.data()));
 }
 export async function registerTemporaryIntake(db,person,roster,{self=null,cadre=null}={}){
@@ -126,8 +128,11 @@ export async function registerTemporaryIntake(db,person,roster,{self=null,cadre=
    self?tx.get(memberRef):Promise.resolve(null),tx.get(reqRef),
    tx.get(db.collection('bpd_callsign_requests').where('temporaryCall','==',person.call))
   ]);
-  if(self&&!temporarySelfIdentity(self.decoded,memberDoc.data(),self.guildId))
-   throw fail(403,'Actuele Discord-verificatie of Politierol ontbreekt');
+  if(self){
+   const verified=temporarySelfIdentity(self.decoded,memberDoc.data(),self.guildId);
+   if(!verified||verified.discordId!==id||verified.name!==person.name)
+    throw fail(403,'Actuele Discord-verificatie, naam of Politierol gewijzigd; vernieuw je profiel');
+  }
   if(requestDoc.exists&&requestDoc.get('status')!=='rejected'&&
     (requestDoc.get('status')==='approved'||temporaryPoliceCall(requestDoc.get('temporaryCall'))!==person.call))
    throw fail(409,'Bestaande roepnummeraanvraag vereist kadercontrole');
@@ -158,7 +163,7 @@ export async function registerTemporaryIntake(db,person,roster,{self=null,cadre=
    exceptionalEntryRank:false,exceptionalEntryReason:null,createdAt:at,
    createdByUid:uid,createdByDiscordId:actor.discordId});
   assignCallReservation(tx,db,reservation,'politie',person.call,id,{updatedAt:at});
-  tx.create(event,{discordId:id,call:person.call,observedAt:person.observedAt,createdAt:at});
+  tx.create(event,{discordId:id,call:person.call,name:person.name,source,observedAt:person.observedAt,createdAt:at});
   tx.create(record.collection('audit').doc(),{action:'entry_rank',previousRank:null,newRank:'Agent',
    reason:person.reason,actorUid:uid,actorDiscordId:actor.discordId,at});
   tx.set(cases,{dept:'politie',discordId:id,name:person.name,call:person.call,rank:'Agent',

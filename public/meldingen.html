@@ -415,6 +415,11 @@ html[data-bpd-theme="dark"] .notification-page .notification-fold > summary .pil
   <div id="pathwayReviewList"></div>
  </details>
 </section>
+<section id="temporaryIntakePanel" class="panel notification-tile" hidden>
+ <details class="notification-fold"><summary>Politie · Recente tijdelijke instroom <span id="temporaryIntakeCount" class="pill">0</span></summary>
+ <p>Ter informatie voor bevoegd kader. Deze registraties vereisen geen afzonderlijke goedkeuring.</p>
+ <div id="temporaryIntakeList" aria-live="polite"></div></details>
+</section>
 <section id="identityReviewPanel" class="panel notification-tile notification-tile--action" hidden>
  <details class="notification-fold" id="identityReviewFold">
   <summary>🔐 Herinstroom en DC-ID-controle · <span id="identityReviewCount" class="pill">0</span></summary>
@@ -914,6 +919,28 @@ async function loadActivityPings(){
   panel.hidden=false;
  }
 }
+async function loadTemporaryIntakes(){
+ const panel=$('temporaryIntakePanel'),list=$('temporaryIntakeList');
+ panel.hidden=true;list.replaceChildren();
+ if(!auth?.currentUser)return;
+ try{
+  const result=await api('/api/callsigns/temporary-intakes');
+  const rows=Array.isArray(result.rows)?result.rows:[];
+  $('temporaryIntakeCount').textContent=String(rows.length);
+  panel.hidden=!rows.length;
+  for(const entry of rows){
+   const row=document.createElement('div');row.className='item';
+   const title=document.createElement('strong');
+   title.textContent=entry.call+' · '+entry.name+' · Tijdelijke instroom';
+   const note=document.createElement('p');
+   const when=entry.createdAt?new Date(entry.createdAt).toLocaleString('nl-BE',{timeZone:'Europe/Brussels'}):'';
+   note.textContent=(entry.source==='discord_self_temporary_intake'?'Discord-zelfregistratie':entry.source==='cadre_temporary_intake'?'Manuele inschrijving':'FiveM-instroom')+' · '+when;
+   const link=document.createElement('a');
+   link.href='/dossiercentrum.html?'+new URLSearchParams({dept:'politie',discordId:entry.discordId});
+   link.textContent='Open dossier';row.append(title,note,link);list.append(row);
+  }
+ }catch(error){panel.hidden=true}
+}
 async function loadIdentityReview(){
  const panel=$('identityReviewPanel'),list=$('identityReviewList');
  panel.hidden=true;list.replaceChildren();
@@ -1102,6 +1129,7 @@ async function load(){
    const loaders=[loadPolicePromotions,loadSivTrainingRestrictions,loadActivityReviews,loadStaffActivityFollowup,loadLeaveReturnChecks,loadActivityPings,
      loadTraining,loadPathwayReview,loadSeriesLeave,loadLeave,loadLeaveDecisionNotices];
    loaders.unshift(loadIdentityReview);
+   loaders.push(loadTemporaryIntakes);
    await Promise.allSettled(loaders.map(fn=>fn()));
    syncNotificationJump();
   }while(refreshRequestedAgain);

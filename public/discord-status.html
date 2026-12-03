@@ -136,6 +136,7 @@ button,.button{padding:8px 11px;font-size:13px;margin:2px 7px 2px 0}
 <section class="leave-box" id="myTemporaryCall" hidden aria-labelledby="myTemporaryCallHeading">
 <h3 id="myTemporaryCallHeading">Mijn tijdelijk roepnummer</h3>
 <p id="myTemporaryCallInfo" role="status"></p>
+<p id="temporaryPathwayLink" hidden><a href="/opleidingstraject.html">Mijn opleidingstraject bekijken</a></p>
 <button type="button" id="registerTemporaryCall" hidden>Tijdelijk roepnummer registreren</button>
 </section>
 <section class="leave-box" id="myCallsign" aria-labelledby="myCallsignHeading">
@@ -617,7 +618,7 @@ $('ownCorpsNotesForm').onsubmit=async e=>{
 let temporaryProposal=null;
 async function loadTemporaryCall(){
  const user=auth?.currentUser;
- temporaryProposal=null;$('myTemporaryCall').hidden=true;$('registerTemporaryCall').hidden=true;
+ temporaryProposal=null;$('myTemporaryCall').hidden=true;$('registerTemporaryCall').hidden=true;$('temporaryPathwayLink').hidden=true;
  if(!user?.uid?.startsWith('discord:'))return;
  try{
   const token=await user.getIdToken();
@@ -632,6 +633,7 @@ async function loadTemporaryCall(){
    $('registerTemporaryCall').hidden=false;
   }else if(/^(?:S[- ]?)?1\d{2}$/i.test(String(data.existingCall))){
    $('myTemporaryCallInfo').textContent='Je tijdelijk roepnummer: '+data.existingCall+'. Je dossier is gekoppeld aan je Discord-ID.';
+   $('temporaryPathwayLink').hidden=false;
   }else $('myTemporaryCall').hidden=true;
  }catch(error){console.warn('Tijdelijke roepnummerstatus niet beschikbaar');}
 }
