@@ -107,6 +107,7 @@ html:not([data-bpd-theme="dark"]) .siv-restriction-popup{
 #activityPingsList .item p{margin:3px 0;font-size:11px}
 #activityPingsList .item button{padding:6px 10px;font-size:11px;min-height:30px}
 #seriesLeaveList .item button,#seriesLeaveAutomatic .item button{padding:6px 10px;font-size:11px;min-height:30px}
+ .read-notice-archive{margin-top:12px;padding:8px 0;border-top:1px solid currentColor}.read-notice-archive>summary{cursor:pointer;font-size:12px}.read-notice-entries{padding-top:6px}
 .read-receipt{display:block;font-size:11px;color:#3d664b;margin:4px 0}
 
 @media(max-width:700px){
@@ -864,7 +865,7 @@ async function loadActivityReviews(){
     p.textContent='Niet goed te keuren vanuit deze rol of na een tussentijdse statuswijziging.';
     card.append(p);
    }
-   card.prepend(name,info,ping,state);card.append(action);list.append(card);
+   card.prepend(name,info,ping,state);card.append(action);notificationArchiveRow(list,card,x.state!=='pending'&&Boolean(x.readAt));
   }
   if(!rows.length)list.textContent='Nog geen nieuwe geregistreerde activiteitenpings voor dit kaderoverzicht.';
   if(result.limited){
@@ -877,6 +878,26 @@ async function loadActivityReviews(){
   list.textContent='Activiteitenrapportering momenteel niet beschikbaar: '+e.message;
   panel.hidden=false;
  }
+}
+// Read receipts remain authoritative on the server. Moving a row into
+// a collapsed archive never deletes its source or changes a decision.
+function notificationArchiveRow(root,row,archived){
+ if(!archived){const archive=root.querySelector(':scope > details.read-notice-archive');root.insertBefore(row,archive||null);return}
+ let archive=root.querySelector(':scope > details.read-notice-archive');
+ if(!archive){
+  archive=document.createElement('details');archive.className='read-notice-archive';
+  const heading=document.createElement('summary');heading.textContent='Archief · gelezen / afgehandeld';
+  const entries=document.createElement('div');entries.className='read-notice-entries';
+  archive.append(heading,entries);root.append(archive);
+ }
+ const entries=archive.querySelector('.read-notice-entries');entries.append(row);
+ archive.querySelector('summary').textContent='Archief · gelezen / afgehandeld ('+entries.childElementCount+')';
+}
+function addNoticeRead(row,readAt,url,reload){
+ if(readAt){const text=document.createElement('small');text.className='read-receipt';text.textContent='✓ Gelezen';row.append(text);return}
+ const button=document.createElement('button');button.type='button';button.textContent='Gelezen / uit overzicht';
+ button.onclick=async()=>{button.disabled=true;try{await api(url,{});await reload();window.dispatchEvent(new Event('bpd-notifications-refresh'))}catch(e){feedback(e.message,true);button.disabled=false}};
+ row.append(button);
 }
 async function loadActivityPings(){
  const panel=$('activityPingsPanel'),list=$('activityPingsList');
@@ -917,9 +938,9 @@ async function loadActivityPings(){
     };
     row.append(action);
    }
-   list.append(row);
+   notificationArchiveRow(list,row,entry.status==='read');
   }
-  panel.hidden=false;
+  panel.hidden=!notices.length;
  }catch(e){
   list.textContent='Activiteitspings kunnen niet worden geladen: '+e.message;
   panel.hidden=false;
@@ -931,7 +952,7 @@ async function loadMyAzlsFunctions(){
  try{
   const result=await api('/api/member/azls-function-notices');
   const rows=Array.isArray(result.rows)?result.rows:[];
-  $('myAzlsFunctionCount').textContent=String(rows.length);
+  $('myAzlsFunctionCount').textContent=String(rows.filter(x=>!x.readAt).length);
   panel.hidden=!rows.length;
   for(const entry of rows){
    const item=document.createElement('div');item.className='item';
@@ -939,7 +960,7 @@ async function loadMyAzlsFunctions(){
    const note=document.createElement('p');
    note.textContent=entry.previousRank+' ('+entry.previousCall+') → '+entry.rank+' ('+entry.call+')'+
     (entry.createdAt?' · '+new Date(entry.createdAt).toLocaleString('nl-BE',{timeZone:'Europe/Brussels'}):'');
-   item.append(title,note);list.append(item);
+   item.append(title,note);addNoticeRead(item,entry.readAt,'/api/member/azls-function-notices/'+encodeURIComponent(entry.id)+'/read',loadMyAzlsFunctions);notificationArchiveRow(list,item,Boolean(entry.readAt));
   }
  }catch(error){panel.hidden=true}
 }
@@ -950,7 +971,7 @@ async function loadTemporaryIntakes(){
  try{
   const result=await api('/api/callsigns/temporary-intakes');
   const rows=Array.isArray(result.rows)?result.rows:[];
-  $('temporaryIntakeCount').textContent=String(rows.length);
+  $('temporaryIntakeCount').textContent=String(rows.filter(x=>!x.readAt).length);
   panel.hidden=!rows.length;
   for(const entry of rows){
    const row=document.createElement('div');row.className='item';
@@ -961,7 +982,7 @@ async function loadTemporaryIntakes(){
    note.textContent=(entry.source==='discord_self_temporary_intake'?'Discord-zelfregistratie':entry.source==='cadre_temporary_intake'?'Manuele inschrijving':'FiveM-instroom')+' · '+when;
    const link=document.createElement('a');
    link.href='/dossiercentrum.html?'+new URLSearchParams({dept:'politie',discordId:entry.discordId});
-   link.textContent='Open dossier';row.append(title,note,link);list.append(row);
+   link.textContent='Open dossier';row.append(title,note,link);addNoticeRead(row,entry.readAt,'/api/callsigns/temporary-intakes/'+encodeURIComponent(entry.id)+'/read',loadTemporaryIntakes);notificationArchiveRow(list,row,Boolean(entry.readAt));
   }
  }catch(error){panel.hidden=true}
 }
@@ -1339,7 +1360,7 @@ async function loadLeaveDecisionNotices(){
     receipt.textContent='✓ Gelezen op '+(requestTime(record.readAt)||'onbekende datum');
     item.append(receipt);
    }
-   item.append(actions);root.append(item);
+   item.append(actions);notificationArchiveRow(root,item,Boolean(record.readAt));
   }
   if(response.limited){
    const warning=document.createElement('p');warning.textContent=
@@ -1371,7 +1392,7 @@ async function loadLeave(){
       const heading=document.createElement('strong');
       heading.textContent=displayLeaveDate(record.startDate)+' t/m '+
         displayLeaveDate(record.endDate)+' · '+(names[record.status]||'Status onbekend');
-      entry.append(heading);leaveWorkflowCard(entry,record);root.append(entry);
+      entry.append(heading);leaveWorkflowCard(entry,record);notificationArchiveRow(root,entry,['approved','rejected','withdrawn'].includes(record.status));
     }
     $('personalPanel').hidden=false;
   }
@@ -1448,7 +1469,7 @@ async function loadSeriesLeave(){
    title.textContent=record.subjectCall+' · '+record.subjectName;
    const dates=document.createElement('p');
    dates.textContent=displayLeaveDate(record.startDate)+' t/m '+displayLeaveDate(record.endDate)+' · AUTOMATISCH GOEDGEKEURD';
-   row.append(title,dates);addSeriesReadConfirmation(row,record);recent.append(row);
+   row.append(title,dates);addSeriesReadConfirmation(row,record);notificationArchiveRow(recent,row,Boolean(record.readAt));
   }
  }catch(e){
   // This informational panel must never disrupt authorized leave decisions.
@@ -1466,11 +1487,11 @@ async function loadTraining(){
    const title=document.createElement('strong');title.textContent=r.courseName+' · '+r.department;
    row.append(title);trainingWorkflowCard(row,r);const message=document.createElement('p');
    message.textContent=trainingStateText(r);
-   row.append(message);own.append(row);
+   row.append(message);notificationArchiveRow(own,row,['uitgevoerd','gegeven','afgewezen','gewist'].includes(r.status));
   }
   $('trainingPersonalPanel').hidden=false;
   const pending=info.incoming||[],target=$('trainingReview');
-  target.replaceChildren();$('trainingCount').textContent=String(pending.length);
+  target.replaceChildren();$('trainingCount').textContent=String(pending.filter(r=>!(['uitgevoerd','gegeven'].includes(r.status)&&r.readAt)).length);
   for(const r of pending){
     const row=document.createElement('div');row.className='item';
     const title=document.createElement('strong');title.textContent=
@@ -1511,7 +1532,7 @@ async function loadTraining(){
       };
       actions.append(b);
     }
-    row.append(title,note,status,actions);trainingWorkflowCard(row,r);target.append(row);
+    row.append(title,note,status,actions);trainingWorkflowCard(row,r);notificationArchiveRow(target,row,['uitgevoerd','gegeven'].includes(r.status)&&Boolean(r.readAt));
   }
   $('trainingReviewPanel').hidden=info.canReviewTraining!==true;
  }catch(e){

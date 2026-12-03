@@ -294,3 +294,16 @@ test('Promotion archive and post-commit confirmation preserve both dossier and d
  assert.ok(ui.includes('window.location.assign(dossier.href)'));
  assert.ok(ui.includes('policePromotionArchive'));
 });
+
+test('Informational notice archives preserve pending action and use scoped server read receipts',()=>{
+ const ui=read('public/meldingen.html');
+ assert.ok(ui.includes("notificationArchiveRow(list,card,x.state!=='pending'&&Boolean(x.readAt))"));
+ assert.ok(ui.includes("notificationArchiveRow(root,item,Boolean(record.readAt))"));
+ assert.ok(ui.includes("notificationArchiveRow(list,row,entry.status==='read')"));
+ assert.ok(ui.includes("notificationArchiveRow(target,row,['uitgevoerd','gegeven'].includes(r.status)&&Boolean(r.readAt))"));
+ const member=read('src/member-dashboard-routes.js'),calls=read('src/callsign-routes.js');
+ assert.ok(member.includes("'/api/member/azls-function-notices/:id/read',memberIdentity"));
+ assert.ok(member.includes("row.get('discordId')!==id"));
+ assert.ok(calls.includes("new FieldPath('readBy',req.bpd.uid)"));
+ assert.ok(calls.includes("'/api/callsigns/temporary-intakes/:id/read',requireUser"));
+});
