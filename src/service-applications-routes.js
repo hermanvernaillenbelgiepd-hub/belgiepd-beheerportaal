@@ -5,7 +5,7 @@ import {getAuth} from 'firebase-admin/auth';
 import {discordSessionFresh} from './portal-session-policy.js';
 import {getFirestore} from 'firebase-admin/firestore';
 import {timingSafeEqual} from 'node:crypto';
-import {publicApplicationQuestions,applicationReviewChoices,cleanInteractiveApplication,TRAINING_REFUSAL_REASON}
+import {publicApplicationQuestions,applicationReviewChoices,scenarioReviewCriteria,cleanInteractiveApplication,TRAINING_REFUSAL_REASON}
  from './application-quiz.js';
 import {issueApplicationTimer,applicationElapsedSeconds,declaredApplicationAiUse} from './application-review-metadata.js';
 import {APPLICATION_TRACKS,APPLICATION_DEPARTMENTS,APPLICATION_OPENINGS_COLLECTION,
@@ -51,6 +51,7 @@ function safeReviewerApplication(data){
    correctCount:data.quiz.correctCount,version:data.quiz.version}:null,
   quizChoices:applicationReviewChoices(data.department,data.track||data.department,data.quiz),
   scenario:data.scenario||null,
+  scenarioCriteria:scenarioReviewCriteria(data.department,data.track||data.department,data.scenario),
   formElapsedSeconds:Number.isSafeInteger(data.formElapsedSeconds)?data.formElapsedSeconds:null,
   declaredAiUse:declaredApplicationAiUse(data.declaredAiUse)};
 }
