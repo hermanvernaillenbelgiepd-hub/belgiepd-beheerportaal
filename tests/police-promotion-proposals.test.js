@@ -337,3 +337,32 @@ test('promotion inbox and navigation include private read receipts without decis
  assert.ok(ui.includes('notificationArchiveRow(list,row,Boolean(p.readAt))'));
  assert.ok(nav.includes("queue.add('promotion-decision:'+x.id)"));
 });
+
+test('production promotion JSON middleware parses decisions and read receipts over HTTP',async()=>{
+ const express=(await import('express')).default;
+ const source=read('src/server.js');
+ const parserLine=source.match(/^app\.use\('\/api\/police-promotions',express\.json\(\{limit:'8kb',strict:true\}\)\);$/m);
+ assert.ok(parserLine,'Production must mount the scoped JSON parser');
+ assert.ok(parserLine.index<source.indexOf('installPolicePromotionRoutes(app,'));
+ const app=express();
+ // Execute only the exact, statically matched production middleware registration.
+ Function('app','express',parserLine[0])(app,express);
+ app.post('/api/police-promotions/:id/decision',(req,res)=>{
+  try{res.json(validatePromotionDecision(req.body))}catch(e){res.status(e.status||400).json({error:e.message})}
+ });
+ app.post('/api/police-promotions/read',(req,res)=>res.json({ids:req.body?.ids}));
+ app.post('/api/police-promotions/:id/supplement',(req,res)=>res.json({note:req.body?.note}));
+ const server=await new Promise(resolve=>{const listener=app.listen(0,'127.0.0.1',()=>resolve(listener))});
+ try{
+  const base='http://127.0.0.1:'+server.address().port+'/api/police-promotions';
+  const post=async(path,body)=>{
+   const response=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+   assert.equal(response.status,200);return response.json();
+  };
+  const reason='Gemotiveerde beslissing na beoordeling van het dossier.';
+  assert.deepEqual(await post('/testproposal123/decision',{decision:'reject',reason}),{decision:'reject',reason});
+  assert.equal((await post('/testproposal123/decision',{decision:'approve',newRank:'Inspecteur',newCall:'400',reason})).newCall,'400');
+  assert.deepEqual(await post('/read',{ids:['testproposal123']}),{ids:['testproposal123']});
+  assert.deepEqual(await post('/testproposal123/supplement',{note:'Aanvullende informatie'}),{note:'Aanvullende informatie'});
+ }finally{server.closeAllConnections?.();await new Promise(resolve=>server.close(resolve))}
+});
