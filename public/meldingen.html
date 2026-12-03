@@ -378,6 +378,11 @@ html[data-bpd-theme="dark"] .notification-page .notification-fold > summary .pil
   <div id="policePromotionList" aria-live="polite"></div>
  </details>
 </section>
+<section id="personalPromotionPanel" class="panel notification-tile notification-tile--personal" hidden>
+ <details class="notification-fold" open><summary>🔔 Politie · Promotiebesluiten <span id="personalPromotionCount" class="pill">0 ongelezen</span></summary>
+ <p>Persoonlijke opvolging voor betrokken reekshoofden, indieners en gepromoveerde leden. Dit geeft geen nieuwe dossier- of beslissingsrechten.</p>
+ <div id="personalPromotionList" aria-live="polite"></div></details>
+</section>
 <section id="policePromotionArchive" class="panel notification-tile" hidden><details class="notification-fold"><summary>Politie · Besluiten promotievoorstellen <span id="policePromotionArchiveCount" class="pill">0 ongelezen</span></summary><p>Gelezen besluiten verdwijnen uit je actieve overzicht. Het archief en de dossierhistoriek blijven behouden.</p><div id="policePromotionArchiveList"></div></details></section>
 <section id="sivTrainingRestrictionPanel" class="panel notification-tile notification-tile--action" hidden>
  <details class="notification-fold" id="sivTrainingRestrictionFold" open>
@@ -1171,7 +1176,7 @@ async function load(){
   do{
    refreshRequestedAgain=false;
    const loaders=[loadPolicePromotions,loadSivTrainingRestrictions,loadActivityReviews,loadStaffActivityFollowup,loadLeaveReturnChecks,loadActivityPings,
-     loadTraining,loadPathwayReview,loadSeriesLeave,loadLeave,loadLeaveDecisionNotices];
+     loadTraining,loadPathwayReview,loadSeriesLeave,loadLeave,loadLeaveDecisionNotices,loadPersonalPromotionNotices];
    loaders.unshift(loadIdentityReview);
    loaders.push(loadTemporaryIntakes,loadMyAzlsFunctions);
    await Promise.allSettled(loaders.map(fn=>fn()));
@@ -1183,6 +1188,34 @@ async function load(){
   button.textContent='↻ Alles vernieuwen';
  });
  return refreshInFlight;
+}
+async function loadPersonalPromotionNotices(){
+ const panel=$('personalPromotionPanel'),list=$('personalPromotionList');
+ panel.hidden=true;list.replaceChildren();
+ if(!auth?.currentUser)return;
+ try{
+  const result=await api('/api/police-promotions/notifications');
+  const rows=Array.isArray(result.notifications)?result.notifications:[];
+  $('personalPromotionCount').textContent=String(result.unread||0)+' ongelezen';
+  panel.hidden=!rows.length;
+  for(const p of rows){
+   const row=document.createElement('div');row.className='item';
+   const title=document.createElement('strong');
+   const label=p.event==='supplement'?'AANVULLING':p.status==='approved'?'GOEDGEKEURD':'AFGEWEZEN';
+   title.textContent=(p.readAt?'':'🔔 ')+label+' · '+p.subjectName;
+   row.append(title);
+   requestDetail(row,'Reeks',p.series);
+   requestDetail(row,'Rang',p.previousRank+' → '+(p.rank||p.proposedRank));
+   requestDetail(row,'Roepnummer',p.previousCall+(p.call?' → '+p.call:''));
+   requestDetail(row,'Motivering',p.reason);
+   requestDetail(row,p.event==='supplement'?'Aanvulling door':'Beslist door',p.decidedBy);
+   requestDetail(row,'Tijdstip',requestTime(p.createdAt));
+   if(p.dossierUrl){const link=document.createElement('a');link.href=p.dossierUrl;link.textContent='Bekijk dossier';row.append(link)}
+   addNoticeRead(row,p.readAt,'/api/police-promotions/notifications/'+encodeURIComponent(p.id)+'/read',loadPersonalPromotionNotices);
+   notificationArchiveRow(list,row,Boolean(p.readAt));
+  }
+  if(result.limited)list.append(document.createTextNode('De meest recente 200 meldingen worden getoond. De dossierhistoriek blijft behouden.'));
+ }catch(e){panel.hidden=false;list.textContent='Promotiebesluiten tijdelijk niet beschikbaar: '+e.message}
 }
 async function loadPolicePromotionArchive(){
  const panel=$('policePromotionArchive'),list=$('policePromotionArchiveList');
