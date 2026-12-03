@@ -1,6 +1,6 @@
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import {brusselsEventDate} from './personnel-event-date.js';
-import {verifiedColleagueLink,createColleagueLink,loadLinkedCaseEntries,sameDayCategories} from './dossier-linked-cases.js';
+import {verifiedColleagueLink,validateLinkedObservationScore,createColleagueLink,loadLinkedCaseEntries,sameDayCategories} from './dossier-linked-cases.js';
 import {canReadServiceDossier,canInspectServiceDossier} from './service-dossier-access.js';
 import {canReadPersonnelSubject} from './personnel-editor-policy.js';
 import {SPECIALTY_LABELS} from './normalize.js';
@@ -268,10 +268,13 @@ export function installRegistrationRoutes(app,{requireUser,getSnapshot}){
        const snap=await getSnapshot();
       const target=safeSubject(snap.data,dept,id);
       if(!target)return res.status(404).json({error:'Personeelslid niet gevonden of Discord ID dubbelzinnig'});
-      let linkedColleague=null;
+      let linkedColleague=null,linkedColleagueScore=null;
       try{
         linkedColleague=verifiedColleagueLink(raw?.linkedColleagueId,dept,id,snap.data,req.bpd,type);
+        linkedColleagueScore=validateLinkedObservationScore(raw?.linkedColleagueScore,linkedColleague,type,req.bpd);
       }catch(e){return res.status(400).json({error:e.message})}
+      if(linkedColleagueScore!==null&&(snap.stale===true||id===req.bpd.discordId||!canReadPersonnelSubject(req.bpd,target)))
+        return res.status(403).json({error:'Geen actuele bevoegdheid voor beide observatiescores'});
       // A sanction cannot target a protected or same-ID personnel file.
       // The actual cadre role is independently verified by server middleware.
       if(type==='sanctie'&&(id===req.bpd.discordId||
@@ -284,7 +287,8 @@ export function installRegistrationRoutes(app,{requireUser,getSnapshot}){
       if(roleForDepartment(req.bpd,'politie')==='basiskader'){
         const {author,targets}=basicObservationTargets(req.bpd,snap.data);
         if(dept!=='politie'||type!=='observatie'||representedId||!author||
-           !targets.some(p=>p.personId===id))
+           !targets.some(p=>p.personId===id)||
+           (linkedColleagueScore!==null&&!targets.some(p=>p.personId===linkedColleague.personId)))
           return res.status(403).json({error:'Basiskader mag uitsluitend lagere politiegraden observeren. Sancties of registreren namens derden zijn niet toegestaan.'});
       }
       const represented=representedId?representativeFromPersonnel(snap.data,dept,representedId):null;
@@ -302,6 +306,7 @@ export function installRegistrationRoutes(app,{requireUser,getSnapshot}){
       const batch=db().batch();
       batch.create(newDoc,{...values,
         ...(linkedColleague?{linkedColleagueId:linkedColleague.personId}:{}),
+        ...(linkedColleagueScore!==null?{linkedColleagueScore}:{}),
         ...(type==='sanctie'&&represented?{status:'historisch'}:{}),
          subjectDiscordId:id,dept,subjectNameAtCreation:target.name,subjectCallAtCreation:target.call,
          // Only record an issuance-time rank for genuinely new sanctions.
