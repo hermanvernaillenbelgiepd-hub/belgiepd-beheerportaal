@@ -84,12 +84,12 @@ export function installCallsignSelfServiceRoutes(app,{getSnapshot}){
       if(snap.stale)return res.status(503).json({error:'Personeelslijst is tijdelijk niet actueel'});
       const known=snap.data.filter(p=>p.dept==='politie'&&p.personId===id);
       // A verified identity, not a mutable display name, owns the dossier.
-      try{data=checkApplicant({name:known.length===1?known[0].name:raw.name,
+      try{data=checkApplicant({name:known.length===1?known[0].name:(req.selfCallsign.member?.username||raw.name),
         temporaryCall:raw.temporaryCall,discordId:id},{allowMissingTemporary:true})}
       catch(error){return res.status(400).json({error:error.message})}
       const archived=snap.data.filter(p=>p.dept==='politie'&&p.personId===id&&
         ['archived','pending'].includes(p.lifecycleState));
-      const possiblePrior=snap.data.filter(p=>p.dept==='politie'&&p.personId!==id&&
+      const possiblePrior=known.length?[]:snap.data.filter(p=>p.dept==='politie'&&p.personId!==id&&
         ['archived','pending'].includes(p.lifecycleState)&&
         String(p.name||'').trim().toLocaleLowerCase('nl-BE')===
           data.name.toLocaleLowerCase('nl-BE'));
