@@ -415,6 +415,10 @@ html[data-bpd-theme="dark"] .notification-page .notification-fold > summary .pil
   <div id="pathwayReviewList"></div>
  </details>
 </section>
+<section id="myAzlsFunctionPanel" class="panel notification-tile notification-tile--personal" hidden>
+ <details class="notification-fold"><summary>Mijn ambulancefuncties <span id="myAzlsFunctionCount" class="pill">0</span></summary>
+ <div id="myAzlsFunctionList" aria-live="polite"></div></details>
+</section>
 <section id="temporaryIntakePanel" class="panel notification-tile" hidden>
  <details class="notification-fold"><summary>Politie · Recente tijdelijke instroom <span id="temporaryIntakeCount" class="pill">0</span></summary>
  <p>Ter informatie voor bevoegd kader. Deze registraties vereisen geen afzonderlijke goedkeuring.</p>
@@ -919,6 +923,24 @@ async function loadActivityPings(){
   panel.hidden=false;
  }
 }
+async function loadMyAzlsFunctions(){
+ const panel=$('myAzlsFunctionPanel'),list=$('myAzlsFunctionList');
+ panel.hidden=true;list.replaceChildren();if(!auth?.currentUser)return;
+ try{
+  const result=await api('/api/member/azls-function-notices');
+  const rows=Array.isArray(result.rows)?result.rows:[];
+  $('myAzlsFunctionCount').textContent=String(rows.length);
+  panel.hidden=!rows.length;
+  for(const entry of rows){
+   const item=document.createElement('div');item.className='item';
+   const title=document.createElement('strong');title.textContent=entry.movement+' · '+entry.rank+' ('+entry.call+')';
+   const note=document.createElement('p');
+   note.textContent=entry.previousRank+' ('+entry.previousCall+') → '+entry.rank+' ('+entry.call+')'+
+    (entry.createdAt?' · '+new Date(entry.createdAt).toLocaleString('nl-BE',{timeZone:'Europe/Brussels'}):'');
+   item.append(title,note);list.append(item);
+  }
+ }catch(error){panel.hidden=true}
+}
 async function loadTemporaryIntakes(){
  const panel=$('temporaryIntakePanel'),list=$('temporaryIntakeList');
  panel.hidden=true;list.replaceChildren();
@@ -1129,7 +1151,7 @@ async function load(){
    const loaders=[loadPolicePromotions,loadSivTrainingRestrictions,loadActivityReviews,loadStaffActivityFollowup,loadLeaveReturnChecks,loadActivityPings,
      loadTraining,loadPathwayReview,loadSeriesLeave,loadLeave,loadLeaveDecisionNotices];
    loaders.unshift(loadIdentityReview);
-   loaders.push(loadTemporaryIntakes);
+   loaders.push(loadTemporaryIntakes,loadMyAzlsFunctions);
    await Promise.allSettled(loaders.map(fn=>fn()));
    syncNotificationJump();
   }while(refreshRequestedAgain);
