@@ -2,6 +2,7 @@ import {canEditPersonnel,validPersonnelKey} from './personnel-editor-policy.js';
 import {roleForDepartment} from './leave-policy.js';
 import {verifiedBoardCorpsDossierAdmin} from './board-corps-dossier-policy.js';
 import {SPECIALTY_LABELS} from './normalize.js';
+import {policeApplicationTrackForLabel} from './specialty-role-presets.js';
 
 export const PERSONNEL_SPECIALIZATIONS_COLLECTION='bpd_personnel_specializations';
 export const SPECIALTY_STATES=Object.freeze(["Nee","Stage","Ja","Docent","Niet ingevuld","AANGEMELD","RESTRICTED","ONTSLAG","INSTRUCTEUR","PLAVA","GPC","INACTIEF","MUG-HELI","SPECIALISATIE","LEIDING","OPLEIDING!","GESCHORST","BLACKLISTED"]);
@@ -140,8 +141,9 @@ export function publicSpecializations(subject,document,additional=[]){
       savedManual(legacy)&&legacy.value!=='Niet ingevuld'?legacy:
       savedTraining(saved)?saved:null;
     const derived=!actual&&automatic[label];
-    const admissionAt=subject.dept==='politie'&&label==='Motor'&&
-      ['Stage','Ja'].includes(actual?.value)&&actual.applicationStage?.key==='politie_motard_'+subject.personId&&
+    const applicationTrack=subject.dept==='politie'?policeApplicationTrackForLabel(label):null;
+    const admissionAt=applicationTrack&&
+      ['Stage','Ja'].includes(actual?.value)&&actual.applicationStage?.key===applicationTrack+'_'+subject.personId&&
       typeof actual.applicationStage.acceptedAt==='string'&&Number.isFinite(Date.parse(actual.applicationStage.acceptedAt))?
       actual.applicationStage.acceptedAt:null;
     return {label,value:actual?actual.value:(derived||canonical[label]||'Niet ingevuld'),
