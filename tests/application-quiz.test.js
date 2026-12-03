@@ -128,3 +128,29 @@ test('fictional open scenarios are present for the requested categories',()=>{
  assert.match(publicApplicationQuestions('burger','burger').scenario,/origineel FiveM-burgerscenario/);
  assert.equal(publicApplicationQuestions('politie','politie_motard').scenario,null);
 });
+
+test('randomized banks vary for every track, keep eight questions and preserve historical scoring',()=>{
+ for(const track of APPLICATION_TRACKS){
+  const variants=new Set();
+  for(let i=0;i<20;i++){
+   const payload=publicApplicationQuestions(track.department,track.id,true);
+   assert.match(payload.version,/-v2$/);
+   assert.equal(payload.questions.length,8);
+   assert.equal(new Set(payload.questions.map(q=>q.id)).size,8);
+   assert.ok(payload.questions.every(q=>q.options.length===4));
+   assert.ok(!JSON.stringify(payload).includes('correctCount'));
+   variants.add(payload.questions.map(q=>q.id).sort().join(','));
+   const answers=Object.fromEntries(payload.questions.map(q=>[q.id,q.options[0].value]));
+   const result=evaluateApplicationAnswers(track.department,answers,track.id);
+   assert.equal(result.total,8);
+   const review=applicationReviewChoices(track.department,track.id,result);
+   assert.equal(review.length,8);
+   for(const q of payload.questions){
+    assert.ok(review.some(r=>r.question===q.prompt&&r.answer===q.options[0].label));
+   }
+   const invalid={...answers};delete invalid[payload.questions[0].id];invalid.fake='A';
+   assert.throws(()=>evaluateApplicationAnswers(track.department,invalid,track.id));
+  }
+  assert.ok(variants.size>1,'Expected varied questions for '+track.id);
+ }
+});
