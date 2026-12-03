@@ -6,8 +6,9 @@ const tiers=Object.freeze({
  middenkader:{order:2,label:'MIDDENKADER'},
  basiskader:{order:3,label:'BASISKADER'},
  agentenkader:{order:4,label:'AGENTENKADER'},
- overig:{order:5,label:'OVERIGE / BESTUUR'},
- zonderPolitie:{order:6,label:'NOG GEEN POLITIE-INSCHRIJVING'}
+ tijdelijk:{order:5,label:'TIJDELIJKE ROEPNUMMERS (100–199)'},
+ overig:{order:6,label:'OVERIGE / BESTUUR'},
+ zonderPolitie:{order:7,label:'NOG GEEN POLITIE-INSCHRIJVING'}
 });
 const callNumber=call=>{
  const match=String(call??'').trim().match(/^(?:[a-z]{1,12}[- ]?)?(\d{1,4})$/i);
@@ -24,7 +25,8 @@ export function policeOperationalTier(person){
  if(call!==null&&call>=920&&call<=999)return 'officierenkader';
  if(call!==null&&call>=600&&call<=899)return 'middenkader';
  if(call!==null&&call>=300&&call<=599)return 'basiskader';
- if(call!==null&&call>=100&&call<=299)return 'agentenkader';
+ if(call!==null&&call>=100&&call<=199)return 'tijdelijk';
+ if(call!==null&&call>=200&&call<=299)return 'agentenkader';
  const rank=String(person.rank??'').toLowerCase();
  if(rank.includes('hoofdcommissaris'))return 'korpsleiding';
  if(rank.includes('commissaris'))return 'officierenkader';

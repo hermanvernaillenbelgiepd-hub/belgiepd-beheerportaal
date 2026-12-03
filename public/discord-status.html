@@ -133,6 +133,12 @@ button,.button{padding:8px 11px;font-size:13px;margin:2px 7px 2px 0}
 <div><dt>Toegetreden op</dt><dd id="joined"></dd></div>
 <div><dt>Laatst geverifieerd</dt><dd id="verified"></dd></div>
 </dl>
+<section class="leave-box" id="myTemporaryCall" hidden aria-labelledby="myTemporaryCallHeading">
+<h3 id="myTemporaryCallHeading">Mijn tijdelijk roepnummer</h3>
+<p id="myTemporaryCallInfo" role="status"></p>
+<p id="temporaryPathwayLink" hidden><a href="/opleidingstraject.html">Mijn opleidingstraject bekijken</a></p>
+<button type="button" id="registerTemporaryCall" hidden>Tijdelijk roepnummer registreren</button>
+</section>
 <section class="leave-box" id="myCallsign" aria-labelledby="myCallsignHeading">
 <h3 id="myCallsignHeading">Mijn vaste roepnummer</h3>
 <p id="myCallsignStatus" class="muted" role="status">Controle van 5 kalenderdagen en 10 speeluren wordt opgehaald…</p>
@@ -609,6 +615,41 @@ $('ownCorpsNotesForm').onsubmit=async e=>{
  }catch(e){$('ownCorpsNotesStatus').textContent='Niet opgeslagen: '+e.message}
  finally{btn.disabled=false}
 };
+let temporaryProposal=null;
+async function loadTemporaryCall(){
+ const user=auth?.currentUser;
+ temporaryProposal=null;$('myTemporaryCall').hidden=true;$('registerTemporaryCall').hidden=true;$('temporaryPathwayLink').hidden=true;
+ if(!user?.uid?.startsWith('discord:'))return;
+ try{
+  const token=await user.getIdToken();
+  const response=await fetch('/api/callsigns/self/temporary',{cache:'no-store',headers:{Authorization:'Bearer '+token}});
+  const data=await response.json();
+  if(auth.currentUser?.uid!==user.uid)return;
+  if(!response.ok||!data.available&&!data.existingCall)return;
+  $('myTemporaryCall').hidden=false;
+  if(data.available){
+   temporaryProposal=data.call;
+   $('myTemporaryCallInfo').textContent=data.name+' · voorgesteld nummer '+data.call+' · Agent van Politie · In opleiding · Geen reeks.';
+   $('registerTemporaryCall').hidden=false;
+  }else if(/^(?:S[- ]?)?1\d{2}$/i.test(String(data.existingCall))){
+   $('myTemporaryCallInfo').textContent='Je tijdelijk roepnummer: '+data.existingCall+'. Je dossier is gekoppeld aan je Discord-ID.';
+   $('temporaryPathwayLink').hidden=false;
+  }else $('myTemporaryCall').hidden=true;
+ }catch(error){console.warn('Tijdelijke roepnummerstatus niet beschikbaar');}
+}
+$('registerTemporaryCall').onclick=async()=>{
+ const call=temporaryProposal,user=auth?.currentUser,btn=$('registerTemporaryCall');
+ if(!call||!user||!confirm('Registreer tijdelijk roepnummer '+call+' op je eigen Discord-ID?'))return;
+ btn.disabled=true;
+ try{
+  const token=await user.getIdToken();
+  const response=await fetch('/api/callsigns/self/temporary',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({expectedCall:call})});
+  const data=await response.json();
+  if(!response.ok)throw Error(data.error||'Registratie mislukt');
+  await showProfile();
+ }catch(error){$('myTemporaryCallInfo').textContent=error.message+' Vernieuw je profiel voor een nieuw voorstel.';temporaryProposal=null;btn.hidden=true}
+ finally{btn.disabled=false}
+};
 async function loadNewMemberStatus(){
  const user=auth?.currentUser;
  $('myLeave').hidden=true;
@@ -625,6 +666,7 @@ async function loadNewMemberStatus(){
   const canSeeOwnLeave=identity.mode==='staff'||identity.canUseSelfService===true;
   $('myLeave').hidden=!canSeeOwnLeave;
   if(canSeeOwnLeave)loadLeave();
+  await loadTemporaryCall();
   const eligibility=await request('/api/callsigns/self/status');
   $('myCallsignStatus').textContent=eligibility.request?
    'Bestaande aanvraag: '+String(eligibility.request.status||'in behandeling')+

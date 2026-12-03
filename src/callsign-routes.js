@@ -22,6 +22,17 @@ export function installCallsignRoutes(app,{requireUser,getSnapshot,onPersonnelCh
     if(!permit(req))return res.status(403).json({error:'Alleen bevoegd politiekader heeft toegang'});
     res.json({role:req.bpd.role,requestsEnabled:enabled(),sheetSyncEnabled:syncEnabled(),nativeApprovalEnabled:syncEnabled(),approvalSource:'firestore',canApprove:officer(req)});
   });
+  // Informational only: no approval or role change is possible here.
+  app.get('/api/callsigns/temporary-intakes',requireUser,async(req,res)=>{
+    if(!officer(req))return res.status(403).json({error:'Geen toegang'});
+    try{
+      const events=await getFirestore().collection('bpd_temporary_call_events').orderBy('createdAt','desc').limit(30).get();
+      res.set('Cache-Control','private, no-store');
+      return res.json({rows:events.docs.map(d=>{const x=d.data();return {
+       discordId:x.discordId,call:x.call,name:x.name||'Personeelslid',source:x.source||'fivem_temporary_intake',
+       createdAt:timestamp(x.createdAt)};})});
+    }catch(e){return fail(res,e)}
+  });
   app.get('/api/callsigns/requests',requireUser,async(req,res)=>{
     if(!permit(req))return res.status(403).json({error:'Geen toegang'});
     try{const snaps=await collection().orderBy('createdAt','desc').limit(80).get();res.json({requests:snaps.docs.map(d=>{const x=d.data();return {discordId:d.id,name:x.name,temporaryCall:x.temporaryCall,status:x.status,joinedOn:x.verification?.joinedOn||null,playHours:x.verification?.playHours??null,assignedCall:x.assignedCall||null,verifiedBy:x.verification?.by?.name||(x.verification?.source==='fivem-bot-en-discord-api'?'DC-bot + Discord API':null),verificationSource:x.verification?.source||null,createdAt:timestamp(x.createdAt),lastError:x.status==='sync_needs_review'?'Synchronisatie vraagt handmatige controle. Niet opnieuw goedkeuren.':null};})});}catch(e){fail(res,e)}

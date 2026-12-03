@@ -48,7 +48,7 @@ export function checkApplicant({name, discordId, temporaryCall}, {allowMissingTe
   const n=s(name), id=s(discordId), call=s(temporaryCall);
   if (n.length < 2 || n.length > 80 || /[\r\n\t]/.test(n) || /^[=+@-]/.test(n)) throw new Error('Ongeldige personeelsnaam');
   if (!isDiscordId(id)) throw new Error('Ongeldige Discord ID');
-  if (!(allowMissingTemporary&&call==='') && (!/^\d{3}$/.test(call) || Number(call)<101 || Number(call)>199)) throw new Error('Tijdelijk roepnummer moet tussen 101 en 199 liggen');
+  if (!(allowMissingTemporary&&call==='') && (!/^\d{3}$/.test(call) || Number(call)<100 || Number(call)>199)) throw new Error('Tijdelijk roepnummer moet tussen 100 en 199 liggen');
   return {name:n,discordId:id,temporaryCall:call};
 }
 export function eligibility({joinedOn, playHours}, now = new Date()) {
@@ -123,5 +123,5 @@ export function policeSheetUpdates(plan){
 
 export function temporaryPoliceCall(raw){
  const value=/^(?:S[- ]?)?(1\d{2})$/i.exec(String(raw??'').trim())?.[1];
- return value&&value!=='100'?value:null;
+ return value||null;
 }

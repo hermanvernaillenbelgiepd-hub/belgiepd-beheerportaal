@@ -1208,7 +1208,7 @@ installCallsignRoutes(app,{requireUser,getSnapshot,onPersonnelChanged:()=>{cache
 installCallsignBotRoutes(app);
 installTemporaryCallIntakeRoutes(app,{getSnapshot});
 installActivityTelemetryRoutes(app);
-installCallsignSelfServiceRoutes(app,{getSnapshot});
+installCallsignSelfServiceRoutes(app,{getSnapshot,onPersonnelChanged:()=>{cache.expires=0;dossierCache.expires=0;}});
 installMemberDashboardRoutes(app,{getSnapshot,accessList,requireUser});
 installRosterColumnRoutes(app,{requireUser});
 installPersonnelGroupSettingsRoutes(app,{requireUser,requireDossierUser,getSnapshot});

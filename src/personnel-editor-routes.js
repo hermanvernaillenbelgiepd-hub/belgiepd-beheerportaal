@@ -29,7 +29,8 @@ import {validatePoliceSeriesChange,isFixedPoliceAgent,policeSeriesNumber,POLICE_
 import {reservePoliceSeriesWithinTransaction} from './police-series-store.js';
 import {fixedPoliceStartStatus,activateOnFixedCallLink} from './police-fixed-status-policy.js';
 import {PERSONNEL_SPECIALIZATIONS_COLLECTION,INITIAL_POLICE_SPECIALTIES} from './specialization-policy.js';
-import {occupiedPoliceCalls,policeCallNumber} from './callsign-utils.js';
+import {occupiedPoliceCalls,policeCallNumber,temporaryPoliceCall} from './callsign-utils.js';
+import {readTemporaryCallSuggestion,registerTemporaryIntake} from './temporary-call-intake.js';
 import {readPoliceCallOccupation} from './police-call-availability.js';
 import {activeCallPersonnel,inspectCallReservation,assignCallReservation} from './personnel-call-ownership.js';
 import {canChangePoliceGrade,allowedPoliceGradeChoices,
@@ -177,11 +178,12 @@ export function installPersonnelEditorRoutes(app,{requireUser,requireDossierUser
     try{
       const snap=await getSnapshot({forceRefresh:true,includeArchived:true});
       if(snap.stale)return error(res,503,'De actuele personeelsbron is niet beschikbaar');
-      const available=await readPoliceCallOccupation(snap.data);
+      const temporary=req.query.kind==='temporary';
+       const available=temporary?{suggested:await readTemporaryCallSuggestion(getFirestore(),snap.data)}:await readPoliceCallOccupation(snap.data);
       res.set('Cache-Control','no-store');
       return res.json({suggestedCall:available.suggested===null?null:String(available.suggested),
         automatic:true,provisional:true,
-        message:available.suggested===null?'Geen vrij nummer beschikbaar in 200–299':
+        message:available.suggested===null?(temporary?'Geen vrij nummer beschikbaar in 100–199':'Geen vrij nummer beschikbaar in 200–299'):
         'Voorstel volgens BelgiumPD-volgorde; bij opslaan opnieuw gecontroleerd'});
     }catch(e){return safeResponse(res,e)}
   });
@@ -218,11 +220,28 @@ export function installPersonnelEditorRoutes(app,{requireUser,requireDossierUser
       const activeRoster=activeCallPersonnel(snap.data);
       try{uniqueNewPerson(activeRoster,proposed)}
       catch(e){return error(res,409,e.message)}
+      const tempNumber=proposed.dept==='politie'?temporaryPoliceCall(proposed.call):null;
+      if(tempNumber&&activeRoster.some(p=>p.dept==='politie'&&temporaryPoliceCall(p.call)===tempNumber))
+       return error(res,409,'Tijdelijk roepnummer is al in gebruik');
       const numeric=proposed.dept==='politie'?policeCallNumber(proposed.call):null;
       if(numeric!==null&&occupiedPoliceCalls({records:activeRoster}).has(numeric))
        return error(res,409,'Roepnummer '+numeric+' is reeds toegekend in Politie');
       const store=getFirestore();
       const pending=!proposed.discordId;
+      // Linked temporary intake shares the same atomic dossier/reservation and
+      // audit path as Discord self-registration. No extra rights are granted.
+      if(tempNumber&&!pending){
+       const fixture=process.env.BPD_TEST_FIXTURES==='true'&&process.env.FIREBASE_PROJECT_ID==='belgiepd-test';
+       if(!fixture&&snap.source!=='firestore-primary')return error(res,503,'Primaire personeelsbron ontbreekt');
+       const registrar=snap.data.find(p=>p.dept==='politie'&&p.personId===req.bpd.discordId);
+       try{
+        const result=await registerTemporaryIntake(store,{...proposed,call:tempNumber,
+         eventId:'cadre-'+proposed.discordId,observedAt:new Date().toISOString()},snap.data,
+         {cadre:{uid:req.bpd.uid,discordId:req.bpd.discordId,name:registrar?.name,call:registrar?.call}});
+        if(!result.created)return error(res,409,'Dit personeelsdossier bestaat al');
+        return res.status(201).json({created:true,pending:false,series:null,internalId:null,discordId:proposed.discordId,dept:proposed.dept});
+       }catch(e){if(e.status)return error(res,e.status,e.message);throw e}
+      }
       const ref=pending?store.collection(PENDING_PERSONNEL_COLLECTION).doc():
         store.collection(CREATED_PERSONNEL_COLLECTION).doc(proposed.dept+'_'+proposed.discordId);
       // Treat all spellings as a single reservation family, without guessing
@@ -239,6 +258,15 @@ export function installPersonnelEditorRoutes(app,{requireUser,requireDossierUser
         const reservation=await inspectCallReservation(
           tx,store,proposed.dept,proposed.call);
         const autoSpecialDoc=autoSpecialRef?await tx.get(autoSpecialRef):null;
+        if(tempNumber){
+         const [temp,requests]=await Promise.all([
+          tx.get(store.collection('bpd_temporary_call_reservations').doc(tempNumber)),
+          tx.get(store.collection('bpd_callsign_requests').where('temporaryCall','==',tempNumber))
+         ]);
+         if(temp.exists&&(!proposed.discordId||temp.get('discordId')!==proposed.discordId)||
+          requests.docs.some(d=>d.id!==proposed.discordId&&!['approved','rejected'].includes(d.get('status'))))
+          throw userError(409,'Tijdelijk roepnummer is gereserveerd');
+        }
         if(existing.exists)throw userError(409,'Deze personeelsfiche bestaat al');
         if(reservation.blocked.length)
          throw userError(409,'Roepnummer is al in gebruik of heeft een actieve reservering');

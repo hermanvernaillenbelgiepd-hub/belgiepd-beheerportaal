@@ -1,4 +1,7 @@
 import {getFirestore,FieldValue} from 'firebase-admin/firestore';
+import {getAuth} from 'firebase-admin/auth';
+import {temporarySelfIdentity} from './temporary-call-intake.js';
+import {temporaryPoliceCall} from './callsign-utils.js';
 import {createHash} from 'node:crypto';
 import {TRAINING_ROLE_IDS} from './role-catalog.js';
 import {
@@ -44,7 +47,34 @@ const manage=(req,dept,roles)=>canManagePathway(req.bpd,dept,
   req.bpd.departments?.includes(dept));
 function cleanDoc(doc){return {id:doc.id,...doc.data()};}
 export function installTrainingPathwayRoutes(app,{requireUser,getSnapshot}){
- app.get('/api/training-pathway',requireUser,async(req,res)=>{
+ // Only this GET may use the narrowly scoped, verified 1xx self-view.
+ // No general portal approval, cadre role, or management route is changed.
+ async function ownPathwayUser(req,res,next){
+  try{
+   const token=/^Bearer (\S+)$/.exec(req.get('Authorization')||'')?.[1];
+   if(token){
+    const decoded=await getAuth().verifyIdToken(token);
+    const id=String(decoded.uid||'').replace(/^discord:/,'');
+    if(ID.test(id)&&decoded.bpdDiscord===true){
+     const [member,managed,snapshot]=await Promise.all([
+      db().collection('bpd_discord_auth').doc(id).get(),
+      db().collection('bpd_portal_users').doc(id).get(),getSnapshot()
+     ]);
+     const who=temporarySelfIdentity(decoded,member.data(),process.env.DISCORD_GUILD_ID);
+     const matches=snapshot.data.filter(p=>p.dept==='politie'&&p.personId===id);
+     if(who?.discordId===id&&managed.get('status')!=='blocked'&&!snapshot.stale&&matches.length===1&&
+       temporaryPoliceCall(matches[0].call)&&!['archived','pending'].includes(matches[0].lifecycleState)&&
+       !/^(?:ontslag|ontslagen|verwijderd|geschorst|blacklisted)$/i.test(String(matches[0].status||''))){
+      req.bpd={uid:decoded.uid,discordId:id,departments:['politie'],
+       role:'agentenkader',departmentRoles:{politie:'agentenkader'},temporaryPathwayOnly:true};
+      return next();
+     }
+    }
+   }
+  }catch(error){/* fall through to ordinary authenticated access */}
+  return requireUser(req,res,next);
+ }
+ app.get('/api/training-pathway',ownPathwayUser,async(req,res)=>{
   try{
    const {persons,departments}=await ensureRoster(req,getSnapshot);
    const [catalog,assignments,groupSnap,applications,...regDocs]=await Promise.all([
@@ -71,7 +101,7 @@ export function installTrainingPathwayRoutes(app,{requireUser,getSnapshot}){
       !custom.some(o=>keyName(o.name)===keyName(c.name)));
     const available=[...originals,...custom].filter(c=>recordRelevantToCourse(person,c));
     return {department:dept,zone:person.zone||person.fireZone||person.zoneName||null,
-      canManage:manage(req,dept,roles),
+      canManage:req.bpd.temporaryPathwayOnly!==true&&manage(req,dept,roles),
       courses:available.map(course=>{
        const individual=personalAssignments.find(a=>a.courseId===course.id&&
          a.department===dept&&a.subjectDiscordId===person.personId);
