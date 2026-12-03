@@ -1,7 +1,7 @@
 import {getApps,initializeApp,applicationDefault} from 'firebase-admin/app';
 import {getAuth} from 'firebase-admin/auth';
 import {discordSessionFresh} from './portal-session-policy.js';
-import {getFirestore} from 'firebase-admin/firestore';
+import {getFirestore,FieldValue} from 'firebase-admin/firestore';
 import {projectActiveLeaveStatus} from './personnel-return-status-projection.js';
 import {brusselsDay} from './activity-return-policy.js';
 import {ROSTER_COLUMN_COLLECTION,rosterConfig} from './roster-column-config.js';
@@ -260,9 +260,23 @@ export function installMemberDashboardRoutes(app,{getSnapshot,accessList,require
         const x=d.data();
         return {id:d.id,movement:String(x.movement||'Functiewijziging').slice(0,50),rank:String(x.rank||'').slice(0,120),
           call:String(x.call||'').slice(0,24),previousRank:String(x.previousRank||'').slice(0,120),
-          previousCall:String(x.previousCall||'').slice(0,24),createdAt:x.createdAt?.toDate?.()?.toISOString?.()||null};
+          previousCall:String(x.previousCall||'').slice(0,24),createdAt:x.createdAt?.toDate?.()?.toISOString?.()||null,readAt:x.readAt?.toDate?.()?.toISOString?.()||null};
       })});
     }catch(error){return res.status(503).json({error:'Persoonlijke AZLS-meldingen tijdelijk niet beschikbaar'});}
+  });
+  app.post('/api/member/azls-function-notices/:id/read',memberIdentity,async(req,res)=>{
+    const id=req.memberPortal.id,key=req.params.id;
+    if(!/^[A-Za-z0-9_-]{1,120}$/.test(key)||Object.keys(req.body||{}).length)return res.status(400).json({error:'Ongeldige leesbevestiging'});
+    try{
+      const store=getFirestore(),ref=store.collection('bpd_azls_function_notices').doc(id).collection('events').doc(key);
+      const found=await store.runTransaction(async tx=>{
+        const row=await tx.get(ref);
+        if(!row.exists||row.get('discordId')!==id||row.get('dept')!=='ambulance')return false;
+        if(!row.get('readAt'))tx.update(ref,{readAt:FieldValue.serverTimestamp()});
+        return true;
+      });
+      return found?res.json({saved:true}):res.status(404).json({error:'Melding niet gevonden'});
+    }catch(e){return res.status(503).json({error:'Leesbevestiging tijdelijk niet beschikbaar'})}
   });
   app.get('/api/member/dashboard',memberIdentity,async(req,res)=>{
     try{

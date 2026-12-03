@@ -1,4 +1,4 @@
-import { getFirestore, FieldValue } from 'firebase-admin/firestore';
+import { getFirestore, FieldValue, FieldPath } from 'firebase-admin/firestore';
 import {nativeCallsignReady,planNativeCallsign,approveNativeCallsign} from './native-callsign-approval.js';
 import {canDecide, canReview, checkApplicant, eligibility, isDiscordId} from './callsign-utils.js';
 
@@ -29,8 +29,22 @@ export function installCallsignRoutes(app,{requireUser,getSnapshot,onPersonnelCh
       const events=await getFirestore().collection('bpd_temporary_call_events').orderBy('createdAt','desc').limit(30).get();
       res.set('Cache-Control','private, no-store');
       return res.json({rows:events.docs.map(d=>{const x=d.data();return {
-       discordId:x.discordId,call:x.call,name:x.name||'Personeelslid',source:x.source||'fivem_temporary_intake',
-       createdAt:timestamp(x.createdAt)};})});
+       id:d.id,discordId:x.discordId,call:x.call,name:x.name||'Personeelslid',source:x.source||'fivem_temporary_intake',
+       createdAt:timestamp(x.createdAt),readAt:timestamp(x.readBy?.[req.bpd.uid])};})});
+    }catch(e){return fail(res,e)}
+  });
+  app.post('/api/callsigns/temporary-intakes/:id/read',requireUser,async(req,res)=>{
+    if(!officer(req)||!req.bpd.uid)return res.status(403).json({error:'Geen toegang'});
+    const id=req.params.id;
+    if(!/^[A-Za-z0-9_-]{1,120}$/.test(id)||Object.keys(req.body||{}).length)return res.status(400).json({error:'Ongeldige leesbevestiging'});
+    try{
+      const store=getFirestore(),ref=store.collection('bpd_temporary_call_events').doc(id);
+      const found=await store.runTransaction(async tx=>{
+        const row=await tx.get(ref);if(!row.exists)return false;
+        if(!row.get('readBy')?.[req.bpd.uid])tx.update(ref,new FieldPath('readBy',req.bpd.uid),FieldValue.serverTimestamp());
+        return true;
+      });
+      return found?res.json({saved:true}):res.status(404).json({error:'Melding niet gevonden'});
     }catch(e){return fail(res,e)}
   });
   app.get('/api/callsigns/requests',requireUser,async(req,res)=>{
