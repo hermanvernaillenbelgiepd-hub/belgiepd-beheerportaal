@@ -2,6 +2,8 @@ import {getApps,initializeApp,applicationDefault} from 'firebase-admin/app';
 import {getAuth} from 'firebase-admin/auth';
 import {discordSessionFresh} from './portal-session-policy.js';
 import {getFirestore} from 'firebase-admin/firestore';
+import {projectActiveLeaveStatus} from './personnel-return-status-projection.js';
+import {brusselsDay} from './activity-return-policy.js';
 import {ROSTER_COLUMN_COLLECTION,rosterConfig} from './roster-column-config.js';
 import {AE_DISCORD_ROLES,verifiedSyncRoles} from './organogram-placement-policy.js';
 import {approvedManagedEntry,verifiedDiscordIdentity,USER_COLLECTION} from './user-access.js';
@@ -368,10 +370,14 @@ export function installMemberDashboardRoutes(app,{getSnapshot,accessList,require
     if(requestedId!==null&&(typeof requestedId!=='string'||!discordId.test(requestedId)))
       return res.status(400).json({error:'Geef een volledig Discord-ID van 15–22 cijfers op'});
     try{
-      const [snapshot,settings]=await Promise.all([
+      const today=brusselsDay();
+      const [snapshot,settings,leaves]=await Promise.all([
         getSnapshot(),
-        getFirestore().collection(ROSTER_COLUMN_COLLECTION).doc('politie').get()
+        getFirestore().collection(ROSTER_COLUMN_COLLECTION).doc('politie').get(),
+        getFirestore().collection('bpd_leave_requests').where('endDate','>=',today).limit(1501).get()
       ]);
+      if(leaves.size>1500)throw Error('Actuele verlofstatus onvolledig');
+      const currentRoster=projectActiveLeaveStatus(snapshot.data,leaves.docs.map(d=>d.data()),today);
       const customSpecialties=rosterConfig(settings.data()).customSpecialties
         .filter(x=>x.public===true&&
          !/^ae(?:[-_ ]?(?:i|t|teamleader|instructeur))$/i.test(x.label));
@@ -397,7 +403,7 @@ export function installMemberDashboardRoutes(app,{getSnapshot,accessList,require
       catch(error){console.warn('LRD-personeelslijst: verificatie niet beschikbaar',
          error?.code||'verificatie')}
       return res.json({
-        records:publicPoliceRoster(directoryRowsForDiscordId(snapshot.data,requestedId),
+        records:publicPoliceRoster(directoryRowsForDiscordId(currentRoster,requestedId),
           customSpecialties.map(x=>x.label),verifiedAeMembers,verifiedLrdMembers),
         customSpecialties,stale:snapshot.stale,readOnly:true
       });
