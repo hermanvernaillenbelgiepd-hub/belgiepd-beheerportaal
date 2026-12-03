@@ -67,13 +67,14 @@ test('manual creation exposes an editable suggestion and revalidates collisions 
 });
 test('automatic fixed-call requests use same order and reject manual cross-reservations',()=>{
  const route=read('src/callsign-routes.js');
- const sync=read('src/callsign-sync.js');
+ const native=read('src/native-callsign-approval.js');
  assert.match(route,/const planFirstFree=async/);
- assert.match(route,/const plan=await planFirstFree\(d\.data\(\)\)/);
- assert.match(route,/plan=await planFirstFree\(current\.data\(\),req\.body\?\.preferredCall\)/);
- assert.match(route,/tx\.get\(manualRef\)/);
- assert.match(sync,/unavailableCalls:options\.unavailableCalls/);
- assert.match(route,/tx\.create\(claim/);
+ assert.ok(route.includes('planFirstFree(d.data())'));
+ assert.ok(route.includes('planNativeCallsign(getFirestore(),snapshot,current.data(),req.body?.preferredCall)'));
+ assert.ok(native.includes('readPoliceCallOccupation(snapshot.data,db)'));
+ assert.ok(native.includes("inspectCallReservation(tx,db,'politie',call)"));
+ assert.ok(native.includes("assignCallReservation(tx,db,reservation,'politie',call,id"));
+ assert.ok(!route.includes('performPoliceSync'));
 });
 
 test('suggested roepnummer appears only as input value, without duplicate explanatory line',()=>{
