@@ -424,3 +424,19 @@ test('Existing personnel movement form supports AZLS promotions with matching pa
  assert.ok(page.includes('staffAzlsTraining'));
  assert.ok(page.includes('expectedMovement:movement'));
 });
+
+import {azlsTrainingEvidence} from '../src/azls-function-policy.js';
+test('AZLS only accepts active structured passed results, including valid historical dossier results',()=>{
+ const choice=AZLS_FUNCTIONS.find(x=>x.code==='VPK');
+ const row={courseName:'Verpleegkundige (VPK)',result:'geslaagd'};
+ assert.equal(azlsTrainingMatches(azlsTrainingEvidence(row,'register','abc'),choice),true);
+ assert.equal(azlsTrainingEvidence({...row,status:'verwijderd'},'register','abc'),null);
+ assert.equal(azlsTrainingEvidence({...row,testRecord:true},'register','abc'),null);
+ assert.equal(azlsTrainingEvidence({type:'opleiding',courseName:'VERPLEEGKUNDIGE',details:'Geslaagd'},'dossier','abc'),null);
+ assert.equal(azlsTrainingEvidence({type:'opleiding',courseName:'VERPLEEGKUNDIGE',trainingRequestId:'req',reportCategory:'opleiding'},'dossier','abc'),null);
+ const legacy=azlsTrainingEvidence({type:'opleiding',courseName:'VERPLEEGKUNDIGE',trainingResult:'geslaagd'},'dossier','abc');
+ assert.equal(legacy.evidenceId,'case_abc');assert.equal(azlsTrainingMatches(legacy,choice),true);
+ const page=readFileSync(new URL('../public/personeelsbeheer.html',import.meta.url),'utf8');
+ assert.ok(page.includes('staffAzlsTrainingRefresh'));
+ assert.ok(page.includes("if(p.dept==='ambulance')await refreshStaffAzlsTraining(p)"));
+});

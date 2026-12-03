@@ -2,6 +2,8 @@
 import {roleForDepartment} from './leave-policy.js';
 import {canReadPersonnelSubject,validPersonnelKey} from './personnel-editor-policy.js';
 import {mayEditTechnicalSettings} from './technical-center-config.js';
+import {isArchivedTraining} from './training-maintenance.js';
+import {isRetired} from './dossier-retirement-policy.js';
 export const AZLS_FUNCTIONS=Object.freeze([
  {code:'STAG',rank:'Stagiair',clinical:0},
  {code:'AMB',rank:'Ambulancier',clinical:1},
@@ -83,10 +85,10 @@ export function validateAzlsChange(body,subject,actor){
   movement};
 }
 export function azlsTrainingMatches(record,next){
- if(record?.result!=='geslaagd'||!next)return false;
+ if(!record||isArchivedTraining(record)||isRetired(record)||record.testRecord===true||record.result!=='geslaagd'||!next)return false;
  const name=fold(record.courseName);
  const labels=next.clinical===3?['arts','opleidingarts','basisopleidingarts']:
-  next.clinical===2?['verpleegkundige','opleidingverpleegkundige','basisopleidingverpleegkundige','vpk']:
+  next.clinical===2?['verpleegkundige','opleidingverpleegkundige','verpleegkundigeopleiding','basisopleidingverpleegkundige','verpleegkundigevpk','vpkverpleegkundige','vpk']:
   next.clinical===1?['ambulancier','opleidingambulancier','basisopleidingambulancier','basistraining','basistr']:['stagiair'];
  return labels.includes(name);
 }
@@ -99,4 +101,16 @@ export function azlsRoleReview(next){
 export function azlsCallKey(value){
  const c=ambulanceCall(value);
  return c?c.code+'-'+c.number:String(value||'').trim().toUpperCase();
+}
+
+ // Only structured explicit results qualify; a completed attendance request or
+ // free-text historical dossier note is never interpreted as a passed exam.
+export function azlsTrainingEvidence(record,source,id){
+ if(!record||isRetired(record)||isArchivedTraining(record)||record.testRecord===true)return null;
+ if(source==='dossier'){
+  if(record.type!=='opleiding'||record.trainingResult!=='geslaagd'||record.result&&record.result!=='geslaagd')return null;
+  return {...record,result:'geslaagd',evidenceId:'case_'+id};
+ }
+ if(source!=='register'||record.result!=='geslaagd')return null;
+ return {...record,evidenceId:id};
 }

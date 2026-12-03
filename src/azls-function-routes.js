@@ -6,7 +6,7 @@ import {PERSONNEL_LIFECYCLE_COLLECTION} from './personnel-lifecycle-policy.js';
 import {DC_TRANSFER_ALIASES,DC_TRANSFER_TARGETS} from './dc-id-transfer-policy.js';
 import {PERSONNEL_ACTIVITY_COLLECTION} from './personnel-activity.js';
 import {brusselsEventDate} from './personnel-event-date.js';
-import {azlsFunctionChoices,canChangeAzlsFunction,validateAzlsChange,azlsTrainingMatches,azlsCallKey,azlsRoleReview,azlsRegistrationChoices,suggestAzlsCall} from './azls-function-policy.js';
+import {azlsFunctionChoices,canChangeAzlsFunction,validateAzlsChange,azlsTrainingMatches,azlsCallKey,azlsRoleReview,azlsRegistrationChoices,suggestAzlsCall,azlsTrainingEvidence} from './azls-function-policy.js';
 import {inspectCallReservation,assignCallReservation,prepareCallRelease,releasePreparedCallClaims} from './personnel-call-ownership.js';
 const fail=(status,message)=>Object.assign(Error(message),{status});
 export function azlsChangesEnabled(env=process.env){
@@ -25,7 +25,9 @@ export async function saveAzlsFunction(db,roster,subject,input,actor){
  const life=db.collection(PERSONNEL_LIFECYCLE_COLLECTION).doc(key);
  const alias=db.collection(DC_TRANSFER_ALIASES).doc(id),target=db.collection(DC_TRANSFER_TARGETS).doc(id);
  const cases=db.collection('bpd_cases').doc(key),entry=cases.collection('entries').doc();
- const training=change.trainingId?db.collection('bpd_training').doc(key).collection('records').doc(change.trainingId):null;
+ const legacy=change.trainingId?.startsWith('case_')===true;
+ const training=change.trainingId?(legacy?cases.collection('entries').doc(change.trainingId.slice(5)):
+  db.collection('bpd_training').doc(key).collection('records').doc(change.trainingId)):null;
  const roleReview=db.collection('bpd_azls_role_reviews').doc(key);
  const personalNotice=db.collection('bpd_azls_function_notices').doc(id).collection('events').doc();
  return db.runTransaction(async tx=>{
@@ -40,7 +42,7 @@ export async function saveAzlsFunction(db,roster,subject,input,actor){
   const currentStatus=saved.status??source.status??subject.status;
   if(/^(?:ontslag|ontslagen|verwijderd|geschorst|blacklisted)$/i.test(String(currentStatus||'').trim()))
     throw fail(409,'Personeelsstatus vereist kadercontrole');
-  if(change.trainingId&&(!course?.exists||!azlsTrainingMatches(course.data(),change.next)))
+  if(change.trainingId&&(!course?.exists||!azlsTrainingMatches(azlsTrainingEvidence(course.data(),legacy?'dossier':'register',course.id),change.next)))
     throw fail(409,'De opleiding is niet geslaagd of past niet bij de gekozen functie');
   // Shared canonical call lock protects concurrent manual intake and promotion.
   const reservation=await inspectCallReservation(tx,db,dept,change.newCall);
@@ -82,8 +84,13 @@ export function installAzlsFunctionRoutes(app,{requireUser,getSnapshot}){
   try{
    if(!azlsChangesEnabled())throw fail(503,'AZLS-functiewijzigingen staan uit');
    const {subject,snap}=await context(req),db=getFirestore(),key='ambulance_'+subject.personId;
-   const [training,review]=await Promise.all([db.collection('bpd_training').doc(key).collection('records').where('result','==','geslaagd').limit(301).get(),db.collection('bpd_azls_role_reviews').doc(key).get()]);
-   if(training.size>300)throw fail(503,'Te veel resultaten; controleer de opleiding');
+   const [training,legacy,review]=await Promise.all([
+    db.collection('bpd_training').doc(key).collection('records').limit(301).get(),
+    db.collection('bpd_cases').doc(key).collection('entries').where('type','==','opleiding').limit(301).get(),
+    db.collection('bpd_azls_role_reviews').doc(key).get()]);
+   if(training.size>300||legacy.size>300)throw fail(503,'Te veel resultaten; controleer de opleiding');
+   const evidence=[...training.docs.map(d=>azlsTrainingEvidence(d.data(),'register',d.id)),
+    ...legacy.docs.map(d=>azlsTrainingEvidence(d.data(),'dossier',d.id))].filter(Boolean);
    res.set('Cache-Control','private, no-store');
    const choices=azlsRegistrationChoices(req.bpd,subject);
    let suggestedCall=null;
@@ -93,8 +100,9 @@ export function installAzlsFunctionRoutes(app,{requireUser,getSnapshot}){
     if(claims.size>1000)throw fail(503,'Roepnummercontrole onvolledig');
     suggestedCall=suggestAzlsCall(subject,req.query.newFunction,snap.data,claims.docs.map(d=>d.data()));
    }
-   return res.json({choices,training:training.docs.map(d=>({id:d.id,name:String(d.get('courseName')||'').slice(0,120),date:d.get('eventDate')||null,
-     functions:choices.filter(x=>azlsTrainingMatches(d.data(),x)).map(x=>x.code)})),suggestedCall,roleReview:review.get('status')||null});
+   return res.json({choices,training:evidence.map(d=>({id:d.evidenceId,name:String(d.courseName||'').slice(0,120),date:d.eventDate||null,
+     functions:choices.filter(x=>azlsTrainingMatches(d,x)).map(x=>x.code)})),
+    trainingSummary:{registered:training.size,passed:evidence.length,dossierNotesWithoutResult:legacy.docs.filter(d=>!azlsTrainingEvidence(d.data(),'dossier',d.id)).length},suggestedCall,roleReview:review.get('status')||null});
   }catch(e){return respond(res,e)}
  });
  app.post('/api/personnel/ambulance/:discordId/azls-function',requireUser,async(req,res)=>{
