@@ -55,8 +55,14 @@ export async function loadLinkedCaseEntries(db,actor,roster,dept,targetId,types)
        String(source.name||'—')+'\n'+String(record.details||'').slice(0,6000),
      registeredBy:{name:String(record.registeredBy?.name||'Onbekend').slice(0,120),
        call:String(record.registeredBy?.call||'').slice(0,30)},
-     // Mirrors are references, not new observations; do not count score twice.
-     ...(record.type==='observatie'?{score:null}:{}),
+     // Keep the original score visible without treating a reference as an
+     // independent scored observation in statistics or week reports.
+     ...(record.type==='observatie'?{
+       score:null,
+       linkedScore:Number.isInteger(record.score)&&record.score>=0&&record.score<=10
+         ?record.score:typeof record.score==='string'&&/^(?:[0-9]|10)$/.test(record.score.trim())
+           ?Number(record.score.trim()):null
+     }:{}),
      createdAt:record.createdAt||null
    };
  }));
