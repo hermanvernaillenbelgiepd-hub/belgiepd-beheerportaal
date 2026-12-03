@@ -753,7 +753,7 @@
   }
   function watchUnreadLeaveReturns(){
     let count=0,unread=0,authenticated=null,requestSeq=0,reading=false,lastPoll=0;
-    const noticeCacheKey='bpdPortalNotificationCountsV1';
+    const noticeCacheKey='bpdPortalNotificationCountsV2';
     const noticeTtl=90*1000;
     const restore=user=>{
       try{
@@ -789,7 +789,7 @@
         const paths=['/api/activity-return/checks','/api/leave/requests',
           '/api/leave/series-notifications','/api/training-requests',
           '/api/personnel-return-review','/api/management/pings/mine',
-          '/api/leave/decision-notifications'];
+          '/api/leave/decision-notifications','/api/police-promotions/notifications'];
         const responses=await Promise.all(paths.map(async path=>{
           try{
             const response=await fetch(path,{cache:'no-store',
@@ -798,7 +798,7 @@
           }catch{return null}
         }));
         if(seq!==requestSeq||!authenticated||responses.every(x=>!x))return;
-        const [returns,leave,series,training,identity,pings,decisions]=responses;
+        const [returns,leave,series,training,identity,pings,decisions,promotions]=responses;
         const queue=new Set();let personalUnread=0;
         for(const x of returns?.checks||[]){
           if(!x.readAt){queue.add('return:'+x.id);personalUnread++}
@@ -817,6 +817,9 @@
         }
         for(const x of decisions?.notifications||[])if(!x.readAt){
           queue.add('leave-decision:'+x.id);personalUnread++;
+        }
+        for(const x of promotions?.notifications||[])if(!x.readAt){
+          queue.add('promotion-decision:'+x.id);personalUnread++;
         }
         count=queue.size;unread=personalUnread;mark();
         try{
