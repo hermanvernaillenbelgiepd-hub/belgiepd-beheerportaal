@@ -16,7 +16,7 @@ import {isTrainingResult} from './training-result-policy.js';
 import {qualificationSpecialty,trainingSpecialtyCandidate} from '../public/training-course-catalog.js';
 import {PERSONNEL_SPECIALIZATIONS_COLLECTION,specialtyWritesEnabled} from './specialization-policy.js';
 import {applicationStageAt,applicationStageEnabled,trainingAfterAdmission,stageEntry} from './application-stage-policy.js';
-import {MOTOR_INSTRUCTOR_DISCORD_ID} from './motor-instructor-roster-policy.js';
+import {policeApplicationTrackForLabel,policeApplicationRoles} from './specialty-role-presets.js';
 import {verifyGuildAuthorizationRoles} from './discord-guild-authorization.js';
 import {COMPLETION_OVERVIEW_DEPARTMENTS,COMPLETION_OVERVIEW_BATCH,
   COMPLETION_OVERVIEW_RECORD_LIMIT,COMPLETION_OVERVIEW_CASE_LIMIT,
@@ -330,7 +330,8 @@ export function installRoleRoutes(app,{getSnapshot,onSpecialtyChanged}={}){
       const previous=values[priorLabel];
       // Revoking this approved result restores the still-open admission stage,
       // but never resurrects a qualification that leadership has since removed.
-      if(department==='politie'&&priorLabel==='Motor'&&applicationStageAt(previous))
+      const priorTrack=department==='politie'?policeApplicationTrackForLabel(priorLabel):null;
+      if(priorTrack&&previous.applicationStage?.key===priorTrack+'_'+discordId&&applicationStageAt(previous,priorTrack))
         values[priorLabel]=stageEntry(previous.applicationStage.key,previous.applicationStage.acceptedAt);
       else delete values[priorLabel];
       changed=true;
@@ -339,19 +340,20 @@ export function installRoleRoutes(app,{getSnapshot,onSpecialtyChanged}={}){
       const found=values[candidate.label];
       // Never overwrite manual leadership decisions or downgrade an
       // independent completed qualification to an in-training badge.
-      const admissionAt=department==='politie'&&candidate.label==='Motor'&&
-        found?.applicationStage?.key==='politie_motard_'+discordId?applicationStageAt(found):null;
-      const admissionPass=Boolean(applicationStageEnabled(process.env)&&admissionAt&&found?.value==='Stage'&&
-        candidate.value==='Ja'&&prior?.subjectDiscordId===discordId&&trainingAfterAdmission(prior,admissionAt));
+      const admissionTrack=department==='politie'?policeApplicationTrackForLabel(candidate.label):null;
+      const admissionAt=admissionTrack&&found?.applicationStage?.key===admissionTrack+'_'+discordId?
+        applicationStageAt(found,admissionTrack):null;
+      const admissionPass=Boolean(admissionTrack&&applicationStageEnabled(process.env,admissionTrack)&&admissionAt&&found?.value==='Stage'&&
+        candidate.value==='Ja'&&prior?.subjectDiscordId===discordId&&trainingAfterAdmission(prior,admissionAt,admissionTrack));
       if(admissionPass){
         const proof=await verifyGuildAuthorizationRoles(actor.discordId);
         const rank=roleSummary(proof.roleIds||[]).policeRank;
         if(actor.uid!=='discord:'+actor.discordId||actor.discordId===discordId||
            !actor.departments?.includes('politie')||actor.portalTechnicalMode===true||
            actor.portalDeveloperReadOnly===true||proof.status!=='ok'||
-           !(proof.roleIds.includes(MOTOR_INSTRUCTOR_DISCORD_ID)||
+           !(policeApplicationRoles(admissionTrack).some(role=>role.value==='INSTRUCTEUR'&&proof.roleIds.includes(role.roleId))||
              ['officierenkader','korpsleiding'].includes(rank)&&roleForDepartment(actor,'politie')===rank))
-          throw Object.assign(Error('Een geverifieerde MOTARD-instructeur of bevoegd OK/KL moet deze stagekwalificatie bevestigen.'),{status:403});
+          throw Object.assign(Error('Een geverifieerde instructeur van deze specialisatie of bevoegd OK/KL moet deze stagekwalificatie bevestigen.'),{status:403});
       }
       const protectedValue=Boolean(admissionAt&&!admissionPass)||found?.source==='manual'&&!admissionPass||
         found?.source==='training'&&found.value==='Ja'&&candidate.value==='Stage'&&
