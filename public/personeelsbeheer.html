@@ -1357,6 +1357,7 @@ placeholder="Bijvoorbeeld: K9-IO afgerond, geslaagd na opleiding en goedgekeurd 
  <button type="button" id="staffMovementCallRefresh" class="alt small">Opnieuw voorstellen</button>
 </div>
 </div>
+<div id="staffAzlsTrainingWrap" hidden><label for="staffAzlsTraining">Geslaagde opleiding (AZLS)</label><select id="staffAzlsTraining"></select><small id="staffAzlsTrainingHint" class="subtle"></small></div>
 <p id="staffMovementHint" class="subtle">Oude gebeurtenissen wijzigen geen actuele graad, uniform of roepnummer.</p>
 </div>
 </div>
@@ -3569,6 +3570,23 @@ function updateStaffCaseFields(){
  syncStaffCaseOther();
  updateStaffMovementFields();
 }
+let staffAzlsData=null,staffAzlsError='';
+function staffAzlsChoice(){
+ return staffAzlsData?.choices?.find(x=>x.rank===$('staffMovementGradeSelect').value)||null;
+}
+function updateStaffAzlsTraining(){
+ const choice=staffAzlsChoice(),field=$('staffAzlsTraining');
+ const visible=selected?.dept==='ambulance'&&$('staffMovementMode').value==='effective'&&
+  ['Promotie','Degradatie'].includes($('staffMovement').value)&&Boolean(choice);
+ $('staffAzlsTrainingWrap').hidden=!visible;
+ const previous=field.value;
+ const rows=visible?(staffAzlsData.training||[]).filter(x=>x.functions?.includes(choice.code)):[];
+ field.replaceChildren(option('',choice?.requiresTraining?'Kies geslaagde opleiding…':'Geen / niet vereist'),
+  ...rows.map(x=>option(x.id,x.name+' · '+String(x.date||'').split('-').reverse().join('/'))));
+ field.required=visible&&choice.requiresTraining===true;
+ field.value=rows.some(x=>x.id===previous)?previous:field.required&&rows.length===1?rows[0].id:'';
+ $('staffAzlsTrainingHint').textContent=field.required&&!rows.length?'Registreer eerst de vereiste opleiding als geslaagd in het opleidingsregister.':'';
+}
 function updateStaffMovementFields(){
  const kind=$('staffMovement').value,grades=kind==='Promotie'||kind==='Degradatie';
  const effective=$('staffMovementMode').value==='effective';
@@ -3582,21 +3600,25 @@ function updateStaffMovementFields(){
  $('staffMovementOldCall').required=grades;
  $('staffMovementNewCall').required=grades;
  if(grades&&effective){
+   const azls=selected?.dept==='ambulance';
+   const azlsChoices=azls?(staffAzlsData?.choices||[]).filter(x=>x.movement===kind):[];
    const options=effectivePoliceGradeChoices(selected,kind);
+   if(azls)options.push(...azlsChoices.map(x=>x.rank));
    const oldValue=gradeField.value.trim();
    const oldSelected=select.value;
    const current=currentPoliceGradeIndex(selected);
    const adjacent=POLICE_GRADE_SEQUENCE[current+(kind==='Promotie'?1:-1)];
+   const preferred=azls?azlsChoices.find(x=>x.requiresTraining&&!x.lead)?.rank:adjacent;
    select.replaceChildren(option('','Kies nieuwe graad…'),
      ...options.map(name=>option(name,
-       BPDPersonnelVisuals.rankInfo(name,'politie')?.label||name)));
-   const next=[oldSelected,oldValue,adjacent,options[0]]
+       azls?name+' ('+azlsChoices.find(x=>x.rank===name).code+')':BPDPersonnelVisuals.rankInfo(name,'politie')?.label||name)));
+   const next=[oldSelected,oldValue,preferred,options[0]]
      .find(value=>value&&options.includes(value))||'';
    select.value=next;
    gradeField.value=next;
    if(!next){
      $('staffMovementCallSuggestion').textContent=
-       'Geen passende volgende graad gevonden. Vernieuw de personeelslijst of controleer de rangbevoegdheid.';
+       azls?(staffAzlsError||(!staffAzlsData?'AZLS-functies laden…':'Geen toegelaten functie voor deze beslissing.')):'Geen passende volgende graad gevonden. Vernieuw de personeelslijst of controleer de rangbevoegdheid.';
    }else if(!$('staffMovementNewCall').value.trim()){
      void suggestPromotionCall(next,'staffMovementNewCall',selected);
    }
@@ -3604,14 +3626,16 @@ function updateStaffMovementFields(){
    $('staffMovementCallSuggestion').textContent=
      'Een vrije roepnummersuggestie is enkel beschikbaar bij een nieuwe rangbeslissing.';
  }
- $('staffMovementHint').textContent=effective?
+ updateStaffAzlsTraining();
+ $('staffMovementHint').textContent=effective&&selected?.dept==='ambulance'?
+   'AZLS: kies een nieuwe functie en vrij passend roepnummer. Bij klinische promotie is een geslaagde opleiding vereist. Discord-rolcontrole blijft afzonderlijk.':effective?
    'Nieuwe beslissing: kies een geldige hogere of lagere graad. Het eerste beschikbare roepnummer wordt voorgesteld volgens tientallen, vijftallen, daarna overige nummers. De server controleert bij opslaan opnieuw alle bevoegdheden en bezette nummers.':
    'Historische registratie: alleen loggen, zonder de huidige graad, uniformen, status of het roepnummer te veranderen.';
 }
 async function suggestPromotionCall(rank,targetId,person){
  const field=$(targetId),hint=targetId==='staffMovementNewCall'?
    $('staffMovementCallSuggestion'):null;
- if(!person||person.dept!=='politie'||!rank||!field){
+ if(!person||!['politie','ambulance'].includes(person.dept)||!rank||!field){
   if(hint)hint.textContent='Kies eerst een geldige nieuwe graad.';
   return;
  }
@@ -3620,7 +3644,13 @@ async function suggestPromotionCall(rank,targetId,person){
  const key=person.dept+':'+person.discordId;
  if(hint)hint.textContent='Beschikbaar roepnummer opzoeken…';
  try{
-  const result=await request('/api/police-promotions/suggestion?'+new URLSearchParams({
+  let result;
+  if(person.dept==='ambulance'){
+    const choice=staffAzlsData?.choices?.find(x=>x.rank===rank);
+    if(!choice)throw Error('Geen toegelaten AZLS-functie');
+    const data=await request('/api/personnel/ambulance/'+encodeURIComponent(person.discordId)+'/azls-function?'+new URLSearchParams({newFunction:choice.code}));
+    result={call:data.suggestedCall};
+  }else result=await request('/api/police-promotions/suggestion?'+new URLSearchParams({
     discordId:person.discordId,rank
   }));
   if(!selected||selected.dept+':'+selected.discordId!==key)return;
@@ -3663,6 +3693,7 @@ $('staffMovementGradeSelect').addEventListener('change',()=>{
  const value=$('staffMovementGradeSelect').value;
  $('staffMovementNewRank').value=value;
  $('staffMovementNewCall').value='';
+ updateStaffAzlsTraining();
  if(value&&$('staffMovementMode').value==='effective')
   void suggestPromotionCall(value,'staffMovementNewCall',selected);
 });
@@ -6332,7 +6363,14 @@ $('staffCaseForm').onsubmit=async event=>{
         throw Error('Een effectieve beslissing kan niet namens een vroegere registrator worden uitgevoerd.');
       if(reason.length<10||reason.length>500)
         throw Error('Motivering moet 10 tot 500 tekens zijn.');
-      if(gradeMove){
+      if(gradeMove&&person.dept==='ambulance'){
+        const choice=staffAzlsChoice();
+        if(!choice||choice.movement!==movement||choice.rank!==newRank)throw Error('Kies een toegelaten AZLS-functie');
+        if(person.rank!==oldRank||person.call!==oldCall)throw Error('Oude functie en roepnummer moeten overeenkomen met de actuele fiche.');
+        if(choice.requiresTraining&&!$('staffAzlsTraining').value)throw Error('Selecteer de geregistreerde geslaagde opleiding.');
+        if(!confirm(movement+' voor '+person.name+'? '+oldRank+' ('+oldCall+') → '+newRank+' ('+newCall+'). Discord-rolcontrole volgt afzonderlijk.'))return;
+        await request('/api/personnel/ambulance/'+encodeURIComponent(person.discordId)+'/azls-function',{method:'POST',body:{expectedRank:oldRank,expectedCall:oldCall,expectedRevision:person.revision,newFunction:choice.code,newCall,reason,trainingId:$('staffAzlsTraining').value||null,expectedMovement:movement}});
+      }else if(gradeMove){
         // The cached overview flag is informative, not authoritative:
         // a leadership Discord role may have been refreshed since the
         // personnel overview loaded. Always let the authenticated backend
@@ -6643,19 +6681,21 @@ $('policeSeriesForm').onsubmit=async ev=>{
 };
 async function loadAzlsFunction(person){
  const panel=$('azlsFunctionPanel'),button=$('azlsFunctionSave');
- panel.hidden=true;button.disabled=true;
- if(person.dept!=='ambulance'||person.canChangeAzlsFunction!==true)return;
+ panel.hidden=true;button.disabled=true;staffAzlsData=null;staffAzlsError='';
+ if(person.dept!=='ambulance')return;
+ if(person.canChangeAzlsFunction!==true){staffAzlsError='Geen actuele AZLS-functiebevoegdheid voor deze fiche. Vernieuw je Discord-verificatie indien nodig.';return;}
  const key=person.dept+':'+person.discordId;
  try{
   const data=await request('/api/personnel/ambulance/'+encodeURIComponent(person.discordId)+'/azls-function');
   if(selected?.dept+':'+selected?.discordId!==key)return;
+  staffAzlsData=data;updateStaffMovementFields();
   $('azlsFunctionFrom').value=person.rank;
-  $('azlsFunctionTo').replaceChildren(option('','Kies een functie…'),...data.choices.map(x=>option(x.code,x.rank+' ('+x.code+')')));
+  $('azlsFunctionTo').replaceChildren(option('','Kies een functie…'),...data.choices.filter(x=>x.movement==='Functiewijziging').map(x=>option(x.code,x.rank+' ('+x.code+')')));
   $('azlsTrainingResult').replaceChildren(option('','Geen / niet vereist'),...data.training.map(x=>option(x.id,x.name+' · '+String(x.date||'').split('-').reverse().join('/'))));
   $('azlsFunctionCall').value='';$('azlsFunctionReason').value='';
   $('azlsFunctionState').textContent=data.roleReview==='pending_review'?'Discord-functierol nog te controleren.':'';
-  panel.hidden=!data.choices.length;button.disabled=panel.hidden;
- }catch(e){if(selected?.dept+':'+selected?.discordId===key)notice('AZLS-functiewijziging: '+e.message,true)}
+  panel.hidden=!data.choices.some(x=>x.movement==='Functiewijziging');button.disabled=panel.hidden;
+ }catch(e){if(selected?.dept+':'+selected?.discordId===key){staffAzlsError='AZLS-functies niet beschikbaar: '+e.message;updateStaffMovementFields();notice(staffAzlsError,true)}}
 }
 $('azlsFunctionTo').onchange=()=>{
  const prefix=$('azlsFunctionTo').value;

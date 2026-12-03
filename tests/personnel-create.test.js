@@ -409,3 +409,18 @@ test('AZLS promotion changes authoritative roster, organogram and call claim wit
   assert.equal(rejected.commits(),0);
  }
 });
+
+import {azlsRegistrationChoices,suggestAzlsCall} from '../src/azls-function-policy.js';
+test('Existing personnel movement form supports AZLS promotions with matching passed training',()=>{
+ const choices=azlsRegistrationChoices(azlsActor,azlsPerson);
+ const vpk=choices.find(x=>x.code==='VPK');
+ assert.equal(vpk.movement,'Promotie');assert.equal(vpk.requiresTraining,true);
+ assert.equal(choices.find(x=>x.code==='STAG').movement,'Degradatie');
+ assert.throws(()=>validateAzlsChange({...azlsInput,expectedMovement:'Degradatie'},azlsPerson,azlsActor));
+ assert.equal(suggestAzlsCall(azlsPerson,'VPK',[]),'VPK-07');
+ assert.equal(suggestAzlsCall(azlsPerson,'VPK',[{dept:'ambulance',personId:'888888888888888888',call:'VPK 7'}],[{discordId:'777777777777777777',call:'VPK-01'}]),'VPK-02');
+ const page=readFileSync(new URL('../public/personeelsbeheer.html',import.meta.url),'utf8');
+ assert.ok(page.includes("if(gradeMove&&person.dept==='ambulance')"));
+ assert.ok(page.includes('staffAzlsTraining'));
+ assert.ok(page.includes('expectedMovement:movement'));
+});
