@@ -168,7 +168,7 @@ export function installServiceApplicationRoutes(app,{
    const dept=req.query?.department,track=req.query?.track;
    if(track!==undefined&&(typeof track!=='string'||!trackForApplication(dept,track)))
     return denied(res,400,'Ongeldige sollicitatiecategorie');
-   return res.json(publicApplicationQuestions(dept,track));
+   return res.json(publicApplicationQuestions(dept,track,req.query?.variation==='1'));
   }
   catch{return denied(res,400,'Onbekende sollicitatiedienst')}
  });
