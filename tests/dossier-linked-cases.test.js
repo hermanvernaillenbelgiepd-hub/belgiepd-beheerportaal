@@ -56,7 +56,7 @@ test('Linked score follows the original including zero, without becoming an inde
   const [row]=await get();
   assert.equal(row.linked,true);assert.equal(row.score,null);assert.equal(row.linkedScore,expected);
  }
- original.retired=true;assert.equal((await get()).length,0);
+ original.retired={at:'2026-11-20T12:00:00Z'};assert.equal((await get()).length,0);
  const ui=source('public/personeelsbeheer.html');
  assert.ok(ui.includes('score:row.linked===true?row.linkedScore:row.score'));
  assert.ok(ui.includes('makeScoreBadge(row.linked===true?row.linkedScore:row.score)'));
