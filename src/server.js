@@ -216,6 +216,8 @@ app.use('/api/callsigns',express.json({limit:'12kb',strict:true,
 app.use('/api/activity',express.json({limit:'4kb',strict:true,
   verify:(req,_res,raw)=>{req.bpdRawBody=Buffer.from(raw)}}));
 app.use('/api/management',express.json({limit:'24kb',strict:true}));
+// Promotion decisions, supplements and personal read receipts require a parsed JSON body.
+app.use('/api/police-promotions',express.json({limit:'8kb',strict:true}));
 app.use('/api/technical-center',express.json({limit:'3kb',strict:true}));
 app.use('/api/visual-design',express.json({limit:'2kb',strict:true}));
 app.use('/api/technical-cleanup',express.json({limit:'4kb',strict:true}));
