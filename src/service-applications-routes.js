@@ -15,7 +15,7 @@ import {APPLICATION_TRACKS,APPLICATION_DEPARTMENTS,APPLICATION_OPENINGS_COLLECTI
 import {verifiedDiscordIdentity,USER_COLLECTION} from './user-access.js';
 import {verifyGuildAuthorizationRoles} from './discord-guild-authorization.js';
 import {MOTOR_INSTRUCTOR_DISCORD_ID} from './motor-instructor-roster-policy.js';
-import {applicationStageEnabled,syncApplicationStage} from './application-stage-policy.js';
+import {APPLICATION_STAGE_TRACKS,applicationStageEnabled,syncApplicationStage} from './application-stage-policy.js';
 import {sandboxScenarios,runApplicationSandbox} from './application-sandbox.js';
 import {
  SERVICE_APPLICATION_DEPARTMENTS,SERVICE_APPLICATION_COLLECTION,
@@ -50,6 +50,7 @@ function safeReviewerApplication(data){
   quizSummary:data.quiz?.total?{total:data.quiz.total,
    correctCount:data.quiz.correctCount,version:data.quiz.version}:null,
   quizChoices:applicationReviewChoices(data.department,data.track||data.department,data.quiz),
+  stageIntegrated:data.stageIntegrated===true,
   scenario:data.scenario||null,
   scenarioCriteria:scenarioReviewCriteria(data.department,data.track||data.department,data.scenario),
   formElapsedSeconds:Number.isSafeInteger(data.formElapsedSeconds)?data.formElapsedSeconds:null,
@@ -450,7 +451,7 @@ export function installServiceApplicationRoutes(app,{
        interviewChannel:decision.interviewChannel||null
       }:{}),
       ...(internal?{interviewNotes:decision.reason}:{})};
-     const stageChanged=applicationStageEnabled(env)&&track.id==='politie_motard'?
+     const stageChanged=applicationStageEnabled(env,track.id)?
       await syncApplicationStage(tx,{db,env,track,discordId,previousStatus:old.status,nextStatus:status,
        actor:req.bpd,roster:req.serviceReviewer.roster,key:ref.id,at,verifyRoles:verifyInstructorRoles}):false;
      if(stageChanged)updated.stageIntegrated=true;
@@ -504,7 +505,7 @@ export function installServiceApplicationRoutes(app,{
      const updated={status:body.targetStatus,revision:before.revision+1,
       updatedAt:at,decisionReason:body.reason.trim(),decidedBy:req.bpd.discordId,
       overriddenAt:at,overriddenBy:req.bpd.discordId};
-     const stageChanged=(applicationStageEnabled(env)||before.stageIntegrated===true)&&track.id==='politie_motard'?
+     const stageChanged=(applicationStageEnabled(env,track.id)||before.stageIntegrated===true)&&Object.hasOwn(APPLICATION_STAGE_TRACKS,track.id)?
       await syncApplicationStage(tx,{db,env,track,discordId,previousStatus:before.status,nextStatus:body.targetStatus,
        actor:req.bpd,roster:req.serviceReviewer.roster,key:ref.id,at,verifyRoles:verifyInstructorRoles,wasIntegrated:before.stageIntegrated===true}):false;
      if(stageChanged||before.stageIntegrated===true&&body.targetStatus!=='accepted')updated.stageIntegrated=body.targetStatus==='accepted';
