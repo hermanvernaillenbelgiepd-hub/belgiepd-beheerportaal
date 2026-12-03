@@ -33,3 +33,20 @@ export function projectLeaveReturnChecking(people,checks,approved,today){
     leaveReturnChecking:true,leaveReturnEndDate:c.endDate};
  });
 }
+
+ // Current leave is person-wide. The overlay is for read-only directory
+ // responses only; it must never be written back as a personnel edit.
+const leaveDisplayEligible=/^(?:actief|inactief|non[- ]actief|50\/50|verlof|checking|in opleiding|afwezig)$/i;
+const calendarDay=v=>typeof v==='string'&&DATE.test(v)&&
+ Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
+export function projectActiveLeaveStatus(people,approved,today){
+ if(!calendarDay(today)||!Array.isArray(people))return people;
+ const active=new Set((approved||[]).filter(l=>l?.status==='approved'&&
+  l.historicalImport!==true&&ID.test(String(l.personDiscordId||''))&&
+  calendarDay(l.startDate)&&calendarDay(l.endDate)&&
+  l.startDate<=today&&l.endDate>=today).map(l=>l.personDiscordId));
+ return people.map(p=>active.has(p?.personId)&&
+  !['archived','pending'].includes(p.lifecycleState)&&
+  leaveDisplayEligible.test(String(p.status||'').trim())?
+  {...p,status:'Verlof'}:p);
+}
