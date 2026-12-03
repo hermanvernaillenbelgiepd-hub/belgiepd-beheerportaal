@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {verifiedColleagueLink,sameDayCategories,createColleagueLink,loadLinkedCaseEntries}
+import {verifiedColleagueLink,sameDayCategories,createColleagueLink,loadLinkedCaseEntries,validateLinkedObservationScore}
  from '../src/dossier-linked-cases.js';
 const source=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 const A='333333333333333333',B='444444444444444444',C='555555555555555555';
@@ -56,8 +56,39 @@ test('Linked score follows the original including zero, without becoming an inde
   const [row]=await get();
   assert.equal(row.linked,true);assert.equal(row.score,null);assert.equal(row.linkedScore,expected);
  }
+ original.score=8;
+ for(const score of [0,6,10]){
+  original.linkedColleagueScore=score;
+  const [row]=await get();
+  assert.equal(row.score,score);
+  assert.equal(row.linkedScore,score);
+  assert.equal(row.linkedOwnScore,true);
+  assert.equal(original.score,8);
+  const {threeMonthObservationScore}=await import('../public/observation-score-trend.js');
+  const summary=threeMonthObservationScore([row],{today:'2026-11-20'});
+  assert.equal(summary.count,1);assert.equal(summary.average,score);
+ }
+ original.testRecord=true;
+ assert.equal((await get())[0].testRecord,true);
+ delete original.testRecord;
+ delete original.linkedColleagueScore;
+ assert.equal((await get())[0].score,null);
  original.retired={at:'2026-11-20T12:00:00Z'};assert.equal((await get()).length,0);
  const ui=source('public/personeelsbeheer.html');
  assert.ok(ui.includes('score:row.linked===true?row.linkedScore:row.score'));
  assert.ok(ui.includes('makeScoreBadge(row.linked===true?row.linkedScore:row.score)'));
+});
+
+test('Separate linked observation score is opt-in and requires a valid colleague and integer',()=>{
+ assert.equal(validateLinkedObservationScore(undefined,people[1],'observatie',actor),null);
+ for(const score of [0,5,10])assert.equal(validateLinkedObservationScore(score,people[1],'observatie',actor),score);
+ for(const score of [-1,11,5.5,'6',true,'',{}])assert.throws(()=>validateLinkedObservationScore(score,people[1],'observatie',actor),/Ongeldige/);
+ assert.throws(()=>validateLinkedObservationScore(6,null,'observatie',actor),/Ongeldige/);
+ assert.throws(()=>validateLinkedObservationScore(6,people[1],'sanctie',actor),/Ongeldige/);
+ assert.throws(()=>validateLinkedObservationScore(6,{personId:actor.discordId},'observatie',actor),/Ongeldige/);
+ const ui=source('public/personeelsbeheer.html'),route=source('src/registration-routes.js');
+ assert.ok(ui.includes('formalSeparateScore'));
+ assert.ok(ui.includes('data.linkedColleagueScore=linked'));
+ assert.ok(route.includes('validateLinkedObservationScore(raw?.linkedColleagueScore'));
+ assert.ok(route.includes('...(linkedColleagueScore!==null?{linkedColleagueScore}:{}),'));
 });
