@@ -6,7 +6,7 @@ import {PERSONNEL_LIFECYCLE_COLLECTION} from './personnel-lifecycle-policy.js';
 import {DC_TRANSFER_ALIASES,DC_TRANSFER_TARGETS} from './dc-id-transfer-policy.js';
 import {PERSONNEL_ACTIVITY_COLLECTION} from './personnel-activity.js';
 import {brusselsEventDate} from './personnel-event-date.js';
-import {azlsFunctionChoices,canChangeAzlsFunction,validateAzlsChange,azlsTrainingMatches,azlsCallKey,azlsRoleReview} from './azls-function-policy.js';
+import {azlsFunctionChoices,canChangeAzlsFunction,validateAzlsChange,azlsTrainingMatches,azlsCallKey,azlsRoleReview,azlsRegistrationChoices,suggestAzlsCall} from './azls-function-policy.js';
 import {inspectCallReservation,assignCallReservation,prepareCallRelease,releasePreparedCallClaims} from './personnel-call-ownership.js';
 const fail=(status,message)=>Object.assign(Error(message),{status});
 export function azlsChangesEnabled(env=process.env){
@@ -81,11 +81,20 @@ export function installAzlsFunctionRoutes(app,{requireUser,getSnapshot}){
  app.get('/api/personnel/ambulance/:discordId/azls-function',requireUser,async(req,res)=>{
   try{
    if(!azlsChangesEnabled())throw fail(503,'AZLS-functiewijzigingen staan uit');
-   const {subject}=await context(req),db=getFirestore(),key='ambulance_'+subject.personId;
+   const {subject,snap}=await context(req),db=getFirestore(),key='ambulance_'+subject.personId;
    const [training,review]=await Promise.all([db.collection('bpd_training').doc(key).collection('records').where('result','==','geslaagd').limit(301).get(),db.collection('bpd_azls_role_reviews').doc(key).get()]);
    if(training.size>300)throw fail(503,'Te veel resultaten; controleer de opleiding');
    res.set('Cache-Control','private, no-store');
-   return res.json({choices:azlsFunctionChoices(req.bpd,subject),training:training.docs.map(d=>({id:d.id,name:String(d.get('courseName')||'').slice(0,120),date:d.get('eventDate')||null})),roleReview:review.get('status')||null});
+   const choices=azlsRegistrationChoices(req.bpd,subject);
+   let suggestedCall=null;
+   if(req.query.newFunction!==undefined){
+    if(!choices.some(x=>x.code===req.query.newFunction))throw fail(400,'Ongeldige functie');
+    const claims=await db.collection('bpd_personnel_call_claims').where('dept','==','ambulance').limit(1001).get();
+    if(claims.size>1000)throw fail(503,'Roepnummercontrole onvolledig');
+    suggestedCall=suggestAzlsCall(subject,req.query.newFunction,snap.data,claims.docs.map(d=>d.data()));
+   }
+   return res.json({choices,training:training.docs.map(d=>({id:d.id,name:String(d.get('courseName')||'').slice(0,120),date:d.get('eventDate')||null,
+     functions:choices.filter(x=>azlsTrainingMatches(d.data(),x)).map(x=>x.code)})),suggestedCall,roleReview:review.get('status')||null});
   }catch(e){return respond(res,e)}
  });
  app.post('/api/personnel/ambulance/:discordId/azls-function',requireUser,async(req,res)=>{

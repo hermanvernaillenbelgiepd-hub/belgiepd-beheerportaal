@@ -48,8 +48,24 @@ export function azlsFunctionChoices(actor,subject){
  if(old.code==='DIRMED'&&!director)return [];
  return AZLS_FUNCTIONS.filter(x=>x.code!==old.code&&(x.code!=='DIRMED'||director));
 }
+export function azlsMovement(old,next){
+ return next.clinical>old.clinical||next.lead&&!old.lead?'Promotie':next.clinical<old.clinical||old.lead&&!next.lead?'Degradatie':'Functiewijziging';
+}
+export function azlsRegistrationChoices(actor,subject){
+ const old=azlsFunction(subject?.rank);
+ return azlsFunctionChoices(actor,subject).map(next=>({...next,movement:azlsMovement(old,next),requiresTraining:next.clinical>old.clinical}));
+}
+export function suggestAzlsCall(subject,code,roster,claims=[]){
+ if(!AZLS_FUNCTIONS.some(x=>x.code===code))return null;
+ const used=new Set([...roster.filter(p=>p.dept==='ambulance'&&p.personId!==subject.personId&&!['archived','pending'].includes(p.lifecycleState)).map(p=>azlsCallKey(p.call)),
+  ...claims.filter(p=>p.discordId!==subject.personId).map(p=>azlsCallKey(p.call))]);
+ const old=ambulanceCall(subject.call);
+ const nums=[...(old?.number>0?[old.number]:[]),...Array.from({length:99},(_,i)=>i+1)];
+ const available=nums.find(n=>!used.has(code+'-'+n));
+ return available===undefined?null:code+'-'+String(available).padStart(2,'0');
+}
 export function validateAzlsChange(body,subject,actor){
- if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['expectedRank','expectedCall','expectedRevision','newFunction','newCall','reason','trainingId'].includes(k)))throw Error('Ongeldige functiewijziging');
+ if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['expectedRank','expectedCall','expectedRevision','newFunction','newCall','reason','trainingId','expectedMovement'].includes(k)))throw Error('Ongeldige functiewijziging');
  const old=azlsFunction(subject.rank),next=azlsFunctionChoices(actor,subject).find(x=>x.code===body.newFunction);
  if(!old||!next)throw Error('Deze functiewijziging is niet toegestaan');
  if(body.expectedRank!==subject.rank||body.expectedCall!==subject.call||!Number.isSafeInteger(body.expectedRevision)||body.expectedRevision<0)throw Error('Vernieuw de actuele fiche');
@@ -59,10 +75,12 @@ export function validateAzlsChange(body,subject,actor){
  if(reason.length<20||reason.length>500||/[<>\x00-\x1f\x7f]/.test(reason))throw Error('Motivering van 20–500 tekens verplicht');
  const trainingId=body.trainingId||null;
  if(trainingId!==null&&(typeof trainingId!=='string'||!/^[A-Za-z0-9_-]{1,120}$/.test(trainingId)))throw Error('Ongeldig opleidingsresultaat');
+ const movement=azlsMovement(old,next);
+ if(body.expectedMovement!==undefined&&body.expectedMovement!==movement)throw Error('De nieuwe functie past niet bij de gekozen personeelsbeweging');
  const required=next.clinical>old.clinical;
  if(required&&!trainingId)throw Error('Selecteer de geregistreerde geslaagde opleiding voor deze functieverhoging');
  return {old,next,newCall:String(body.newCall).trim().toUpperCase(),reason,trainingId,required,expectedRevision:body.expectedRevision,
-  movement:next.clinical>old.clinical||next.lead&&!old.lead?'Promotie':next.clinical<old.clinical||old.lead&&!next.lead?'Degradatie':'Functiewijziging'};
+  movement};
 }
 export function azlsTrainingMatches(record,next){
  if(record?.result!=='geslaagd'||!next)return false;
