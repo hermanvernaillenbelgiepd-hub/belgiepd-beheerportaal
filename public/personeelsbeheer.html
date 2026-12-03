@@ -3606,11 +3606,12 @@ function updateStaffMovementFields(){
    const oldValue=gradeField.value.trim();
    const oldSelected=select.value;
    const current=currentPoliceGradeIndex(selected);
-   const adjacent=azls?azlsChoices.find(x=>x.requiresTraining&&!x.lead)?.rank:POLICE_GRADE_SEQUENCE[current+(kind==='Promotie'?1:-1)];
+   const adjacent=POLICE_GRADE_SEQUENCE[current+(kind==='Promotie'?1:-1)];
+   const preferred=azls?azlsChoices.find(x=>x.requiresTraining&&!x.lead)?.rank:adjacent;
    select.replaceChildren(option('','Kies nieuwe graad…'),
      ...options.map(name=>option(name,
        azls?name+' ('+azlsChoices.find(x=>x.rank===name).code+')':BPDPersonnelVisuals.rankInfo(name,'politie')?.label||name)));
-   const next=[oldSelected,oldValue,adjacent,options[0]]
+   const next=[oldSelected,oldValue,preferred,options[0]]
      .find(value=>value&&options.includes(value))||'';
    select.value=next;
    gradeField.value=next;
