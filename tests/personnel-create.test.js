@@ -180,17 +180,29 @@ test('A-INP intake never grants officer promotion or unrestricted exceptional ap
  assert.equal(canAuthoriseExceptionalPoliceRank(corps,'politie'),true);
 });
 
-import {parseTemporaryIntake,temporaryIntakePlan,temporaryIntakeReady} from '../src/temporary-call-intake.js';
+import {parseTemporaryIntake,resolveTemporaryIntakeIdentity,temporaryIntakePlan,temporaryIntakeReady} from '../src/temporary-call-intake.js';
 test('Verified temporary intake uses the same native identity before fixed-call eligibility',()=>{
  const now=Date.parse('2026-12-03T10:00:00Z'),guild='123456789012345678';
  const payload={eventId:'temporary-event-001',guildId:guild,discordId:person.discordId,
   name:'Nieuwe Agent',temporaryCall:'112',observedAt:new Date(now).toISOString(),
   source:'fivem-temporary-call-assigned'};
- const input=parseTemporaryIntake(payload,guild,now);
+ const parsed=parseTemporaryIntake(payload,guild,now);
+ assert.equal(Object.hasOwn(parsed,'name'),false);
+ const discord={user:{id:person.discordId,global_name:'Jente',username:'jente_test'}};
+ const input=resolveTemporaryIntakeIdentity(parsed,discord);
+ assert.equal(input.name,'Jente');
+ const {name,...withoutName}=payload;
+ assert.deepEqual(parseTemporaryIntake(withoutName,guild,now),parsed);
+ assert.throws(()=>resolveTemporaryIntakeIdentity(parsed,{user:{...discord.user,id:guild}}));
+ assert.throws(()=>resolveTemporaryIntakeIdentity(parsed,{user:{id:person.discordId}}));
+ assert.equal(resolveTemporaryIntakeIdentity(parsed,{user:{id:person.discordId,username:'jente_test'}}).name,'jente_test');
  assert.equal(input.call,'112');assert.equal(input.rank,'Agent');assert.equal(input.dept,'politie');
  assert.equal(temporaryIntakePlan([],input),'create');
  const existing={dept:'politie',personId:input.discordId,name:input.name,call:'S-112',status:'In opleiding'};
  assert.equal(temporaryIntakePlan([existing],input),'existing');
+ assert.equal(temporaryIntakePlan([{...existing,name:'Vorige naam'}],input),'existing');
+ assert.equal(temporaryIntakePlan([{...existing,personId:'555555555555555555',call:'113'}],input),'create');
+ assert.throws(()=>temporaryIntakePlan([{...existing,personId:'555555555555555555',call:'113',lifecycleState:'archived'}],input));
  for(const conflict of [
   {...existing,call:'205'},{...existing,lifecycleState:'archived'},
   {...existing,status:'GESCHORST'},{...existing,personId:'555555555555555555'},
