@@ -4,6 +4,8 @@ import {getFirestore,FieldValue} from 'firebase-admin/firestore';
 import {verifiedDiscordIdentity} from './user-access.js';
 import {checkApplicant} from './callsign-utils.js';
 import {botTelemetryReady} from './callsign-bot-telemetry.js';
+import {sameServiceCall,activeCallPersonnel} from './personnel-call-ownership.js';
+import {temporaryPoliceCall} from './callsign-utils.js';
 
 const idPattern=/^\d{15,22}$/;
 const PROOF_MAX_AGE=24*60*60*1000;
@@ -77,11 +79,14 @@ export function installCallsignSelfServiceRoutes(app,{getSnapshot}){
     if(Object.keys(raw).some(k=>!['name','temporaryCall'].includes(k)))
       return res.status(400).json({error:'Onbekende aanvraagvelden'});
     let data;
-    try{data=checkApplicant({name:raw.name,temporaryCall:raw.temporaryCall,discordId:id},{allowMissingTemporary:true})}
-    catch(error){return res.status(400).json({error:error.message})}
     try{
-      const snap=await getSnapshot({includeArchived:true});
+      const snap=await getSnapshot({includeArchived:true,forceRefresh:true});
       if(snap.stale)return res.status(503).json({error:'Personeelslijst is tijdelijk niet actueel'});
+      const known=snap.data.filter(p=>p.dept==='politie'&&p.personId===id);
+      // A verified identity, not a mutable display name, owns the dossier.
+      try{data=checkApplicant({name:known.length===1?known[0].name:raw.name,
+        temporaryCall:raw.temporaryCall,discordId:id},{allowMissingTemporary:true})}
+      catch(error){return res.status(400).json({error:error.message})}
       const archived=snap.data.filter(p=>p.dept==='politie'&&p.personId===id&&
         ['archived','pending'].includes(p.lifecycleState));
       const possiblePrior=snap.data.filter(p=>p.dept==='politie'&&p.personId!==id&&
@@ -106,25 +111,23 @@ export function installCallsignSelfServiceRoutes(app,{getSnapshot}){
       if(currentPolice.length>1)
         return res.status(409).json({error:'Meerdere politieregistraties gevonden; laat Officierenkader je dossier controleren'});
       if(currentPolice.length===1){
-        const existing=currentPolice[0],rawCall=String(existing.call||'').trim();
+        const existing=currentPolice[0],rawCall=temporaryPoliceCall(existing.call);
         // An existing temporary 101–199 recruit should still be able to
         // request a permanent 200-series callsign for the SAME Discord ID.
-        if(!/^1\d{2}$/.test(rawCall)||Number(rawCall)<101||
-           String(existing.name||'').trim().toLocaleLowerCase('nl-BE')!==
-             data.name.toLocaleLowerCase('nl-BE'))
+        if(!rawCall||/^(?:ontslag|verwijderd|geschorst|blacklisted)$/i.test(String(existing.status||'').trim()))
           return res.status(409).json({error:
             'Je politieregistratie heeft al een vast roepnummer of wijkt af. Contacteer Officierenkader.'});
         if(data.temporaryCall&&data.temporaryCall!==rawCall)
           return res.status(409).json({error:'Je tijdelijk roepnummer komt niet overeen met je personeelsregistratie'});
         data.temporaryCall=rawCall;
       }
-      if(data.temporaryCall&&snap.data.some(p=>p.dept==='politie'&&String(p.call||'')===data.temporaryCall&&p.personId!==id))
+      if(data.temporaryCall&&activeCallPersonnel(snap.data).some(p=>p.dept==='politie'&&sameServiceCall('politie',p.call,data.temporaryCall)&&p.personId!==id))
         return res.status(409).json({error:'Dit tijdelijke roepnummer wordt al gebruikt. Kies een ander nummer'});
       if(data.temporaryCall){
         const existing=await db().collection('bpd_callsign_requests')
           .where('temporaryCall','==',data.temporaryCall).get();
         if(existing.docs.some(doc=>doc.id!==id&&
-          !['rejected'].includes(doc.get('status'))))
+          !['rejected','approved'].includes(doc.get('status'))))
           return res.status(409).json({error:'Dit tijdelijke roepnummer is al gereserveerd of aangevraagd'});
       }
       const reqRef=db().collection('bpd_callsign_requests').doc(id);
