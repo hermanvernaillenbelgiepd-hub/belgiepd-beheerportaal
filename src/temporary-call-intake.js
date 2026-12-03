@@ -8,7 +8,7 @@ import {inspectCallReservation,assignCallReservation,activeCallPersonnel,sameSer
 import {normalizedIdentityName} from './personnel-identity-policy.js';
 import {PERSONNEL_LIFECYCLE_COLLECTION} from './personnel-lifecycle-policy.js';
 import {PERSONNEL_PRIMARY_COLLECTION} from './personnel-primary-source.js';
-import {DC_TRANSFER_ALIASES} from './dc-id-transfer-policy.js';
+import {DC_TRANSFER_ALIASES,DC_TRANSFER_TARGETS} from './dc-id-transfer-policy.js';
 import {brusselsDay} from './activity-return-policy.js';
 
 const ID=/^\d{15,22}$/;
@@ -58,18 +58,19 @@ export async function registerTemporaryIntake(db,person,roster){
  const life=db.collection(PERSONNEL_LIFECYCLE_COLLECTION).doc(key);
  const account=db.collection('bpd_portal_users').doc(id);
  const alias=db.collection(DC_TRANSFER_ALIASES).doc(id);
+ const transferTarget=db.collection(DC_TRANSFER_TARGETS).doc(id);
  const cases=db.collection('bpd_cases').doc(key);
  const event=db.collection('bpd_temporary_call_events').doc(person.eventId);
  const temp=db.collection('bpd_temporary_call_reservations').doc(person.call);
  return db.runTransaction(async tx=>{
-  const [old,origin,lifecycle,user,transfer,priorEvent,temporary,oldCase,oldEntries]=await Promise.all(
-   [record,base,life,account,alias,event,temp,cases,cases.collection('entries').limit(1)].map(ref=>tx.get(ref)));
+  const [old,origin,lifecycle,user,transfer,targetTransfer,priorEvent,temporary,oldCase,oldEntries]=await Promise.all(
+   [record,base,life,account,alias,transferTarget,event,temp,cases,cases.collection('entries').limit(1)].map(ref=>tx.get(ref)));
   if(priorEvent.exists){
    if(priorEvent.get('discordId')!==id||priorEvent.get('call')!==person.call)
     throw fail(409,'Event-ID behoort tot een andere registratie');
    return {created:false,duplicate:true};
   }
-  if(user.get('status')==='blocked'||['archived','pending'].includes(lifecycle.get('state'))||transfer.exists)
+  if(user.get('status')==='blocked'||['archived','pending'].includes(lifecycle.get('state'))||transfer.exists||targetTransfer.exists)
    throw fail(409,'Identiteit vereist herinstroomcontrole');
   if(plan==='existing')return {created:false,existing:true};
   if(old.exists||origin.exists||oldCase.exists||!oldEntries.empty)
@@ -84,7 +85,6 @@ export async function registerTemporaryIntake(db,person,roster){
    exceptionalEntryRank:false,exceptionalEntryReason:null,createdAt:at,
    createdByUid:'system:temporary-call-intake',createdByDiscordId:null});
   assignCallReservation(tx,db,reservation,'politie',person.call,id,{updatedAt:at});
-  if(!temporary.exists)tx.create(temp,{discordId:id,createdAt:at,source:'fivem-temporary-intake'});
   tx.create(event,{discordId:id,call:person.call,observedAt:person.observedAt,createdAt:at});
   tx.create(record.collection('audit').doc(),{action:'entry_rank',previousRank:null,newRank:'Agent',
    reason:person.reason,actorUid:'system:temporary-call-intake',actorDiscordId:null,at});
@@ -117,7 +117,7 @@ export function installTemporaryCallIntakeRoutes(app,{getSnapshot,env=process.en
    if(member.user?.id!==person.discordId||!verified?.roleIds.includes(POLICE_MEMBER_ROLE))
     throw fail(403,'Actuele Politierol ontbreekt');
    const snap=await getSnapshot({forceRefresh:true,includeArchived:true});
-   if(snap.stale||(! (env.BPD_TEST_FIXTURES==='true'&&env.FIREBASE_PROJECT_ID==='belgiepd-test')&&snap.source!=='firestore-primary'))
+   if(snap.stale||(!(env.BPD_TEST_FIXTURES==='true'&&env.FIREBASE_PROJECT_ID==='belgiepd-test')&&snap.source!=='firestore-primary'))
     throw fail(503,'Gevalideerde personeelsbron ontbreekt');
    const result=await registerTemporaryIntake(getFirestore(),person,snap.data);
    return res.status(result.created?201:200).json({...result,dept:'politie',call:person.call,permissionsChanged:false});
