@@ -245,12 +245,12 @@ async function loadApplicationQuiz(dept,track){
  if(quizLoads[key])return;
  quizLoads[key]=true;
  try{
-  const response=await fetch('/api/service-applications/questions?department='+encodeURIComponent(dept)+'&track='+encodeURIComponent(key),
+  const response=await fetch('/api/service-applications/questions?department='+encodeURIComponent(dept)+'&track='+encodeURIComponent(key)+'&variation=1',
    {cache:'no-store'});
   if(!response.ok)throw Error('Quizvragen tijdelijk niet beschikbaar');
   const bank=await response.json();
   if(bank.department!==dept||!Array.isArray(bank.questions)||bank.questions.length!==8||
-     (key==='politie_motard'&&bank.version!=='2026-12-motard-v1'))
+     (key==='politie_motard'&&!['2026-12-motard-v1','2026-12-motard-v2'].includes(bank.version)))
    throw Error('Onvolledige vragenlijst');
   quizBanks[key]=bank.questions;
   scenarioPromptsByTrack[key]=typeof bank.scenario==='string'?bank.scenario:'';
