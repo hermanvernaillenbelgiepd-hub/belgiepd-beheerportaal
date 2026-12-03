@@ -1,5 +1,5 @@
 import {randomInt} from 'node:crypto';
-import {specialtyQuestions,applicationScenarioPrompts} from './application-specialty-questions.js';
+import {specialtyQuestions,applicationScenarioPrompts,applicationScenarioCriteria} from './application-specialty-questions.js';
 // Server-owned question bank. Correct answers and scores NEVER reach candidate APIs.
 // Scores are advisory for human reviewers; no automatic quiz pass/fail.
 const common=[
@@ -201,9 +201,17 @@ export function publicApplicationQuestions(department,track,randomized=false){
  const rows=randomized?pools(department,track).flatMap(group=>shuffled(group).slice(0,4)):bank(department,track);
  const questions=publicQuestions(rows);
  if(randomized)for(const q of questions)q.options=shuffled(q.options);
+ const key=track||department,prompts=applicationScenarioPrompts[key]||[];
+ const index=prompts.length&&randomized?randomInt(prompts.length):0;
  return {department,version:randomized?variedVersion(department,track):versionFor(department,track),
   questions,
-  scenario:applicationScenarioPrompts[track||department]?.[0]||null};
+  scenario:prompts[index]||null,
+  ...(randomized&&prompts.length?{scenarioId:key+'-v1-'+(index+1)}:{})};
+}
+export function scenarioReviewCriteria(department,track,scenario){
+ if(!scenario?.prompt)return [];
+ const key=track||department;
+ return applicationScenarioPrompts[key]?.includes(scenario.prompt)?[...(applicationScenarioCriteria[key]||[])]:[];
 }
 export function applicationReviewChoices(department,track,quiz){
  if(!DEPTS.has(department)||!quiz?.answers)return null;
@@ -251,8 +259,16 @@ export function cleanInteractiveApplication(body,department,track){
  const quiz=body.trainingWilling===false?null:
   evaluateApplicationAnswers(department,body.quizAnswers,track);
  const full=body.trainingWilling===true;
- const prompt=full?applicationScenarioPrompts[track||department]?.[0]:null;
- const scenario=prompt?{prompt,answer:validText(body?.scenarioAnswer,30,2000,'Scenarioantwoord')}:null;
+ const key=track||department,prompts=applicationScenarioPrompts[key]||[];
+ const provided=body.scenarioId;
+ let index=0;
+ if(full&&provided!==undefined&&provided!==null){
+  index=prompts.findIndex((_,i)=>provided===key+'-v1-'+(i+1));
+  if(index<0)throw err('Ongeldige scenarioreferentie voor deze categorie');
+ }
+ const prompt=full?prompts[index]:null;
+ const scenario=prompt?{prompt,answer:validText(body?.scenarioAnswer,30,2000,'Scenarioantwoord'),
+  ...(provided?{id:provided}: {})}:null;
  const age=full?body.applicantAge:null;
  if(full&&(!Number.isSafeInteger(age)||age<1||age>120))
   throw err('Vul je leeftijd in als geheel getal tussen 1 en 120');
