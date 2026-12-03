@@ -96,14 +96,15 @@ function stagePromotionNotices(tx,store,{proposalRef,proposal,person,roster,even
    reason,decidedBy:actor.name||'Bevoegd kader',createdAt:at,readAt:null});
  }
 }
-function promotionNoticeVisible(actor,notice,roster){
+export function promotionNoticeVisible(actor,notice,roster){
  if(!validId(actor?.discordId)||actor.uid!=='discord:'+actor.discordId||!actor.departments?.includes('politie')||
     actor.portalDeveloperReadOnly===true||actor.discordId!==notice.recipientDiscordId||
     !roster.some(p=>p.personId===actor.discordId&&noticePersonActive(p)))return false;
  if(notice.recipientRole==='reekshoofd'){
   const subject=roster.find(p=>p.dept==='politie'&&p.personId===notice.subjectDiscordId);
+  const protectedRank=[subject?.call,notice.previousCall,notice.call].some(call=>{const n=policeCallNumber(call);return n!==null&&n>=900});
   return Boolean(subject&&notice.series&&personSeries(subject)===notice.series&&
-    SERIES_LEADERS[notice.series]?.includes(actor.discordId));
+    SERIES_LEADERS[notice.series]?.includes(actor.discordId)&&(!protectedRank||canReadPersonnelSubject(actor,subject)));
  }
  return notice.recipientRole==='indiener'||(notice.recipientRole==='personeelslid'&&notice.subjectDiscordId===actor.discordId);
 }
