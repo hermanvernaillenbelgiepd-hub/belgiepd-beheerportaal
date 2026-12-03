@@ -232,7 +232,7 @@ let publicTracks=[];
 let publicOpeningState={enabled:false,openings:{}};
 let workflowAuthenticated=false;
 const quizBanks={},quizAnswersByTrack={},quizLoads={};
-const scenarioPromptsByTrack={},scenarioAnswersByTrack={},formTimers=new Map();
+const scenarioPromptsByTrack={},scenarioIdsByTrack={},scenarioAnswersByTrack={},formTimers=new Map();
 async function loadApplicationQuiz(dept,track){
  const key=track||dept;
  const active=()=>selectedDept===dept&&selectedTrack===key;
@@ -254,6 +254,7 @@ async function loadApplicationQuiz(dept,track){
    throw Error('Onvolledige vragenlijst');
   quizBanks[key]=bank.questions;
   scenarioPromptsByTrack[key]=typeof bank.scenario==='string'?bank.scenario:'';
+  scenarioIdsByTrack[key]=typeof bank.scenarioId==='string'?bank.scenarioId:null;
   if(active())renderApplicationQuiz();
  }catch(error){if(active())$('applicationQuiz').textContent=error.message}
  finally{delete quizLoads[key]}
@@ -553,6 +554,7 @@ async function submitApplication(){
   if(auth?.currentUser!==account)throw Error('Portaalsessie gewijzigd');
   const saved=await applicationApi('submit','POST',{department,track,
    formTimer,declaredAiUse,scenarioAnswer:willingness==='yes'?scenarioAnswer:'',
+   scenarioId:willingness==='yes'?scenarioIdsByTrack[track]||null:null,
    motivation:willingness==='no'?'':motivation,applicantName,
    applicantAge:willingness==='yes'?applicantAge:null,
    introduction:willingness==='yes'?introduction:'',
