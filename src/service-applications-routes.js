@@ -5,8 +5,9 @@ import {getAuth} from 'firebase-admin/auth';
 import {discordSessionFresh} from './portal-session-policy.js';
 import {getFirestore} from 'firebase-admin/firestore';
 import {timingSafeEqual} from 'node:crypto';
-import {publicApplicationQuestions,cleanInteractiveApplication,TRAINING_REFUSAL_REASON}
+import {publicApplicationQuestions,applicationReviewChoices,cleanInteractiveApplication,TRAINING_REFUSAL_REASON}
  from './application-quiz.js';
+import {issueApplicationTimer,applicationElapsedSeconds,declaredApplicationAiUse} from './application-review-metadata.js';
 import {APPLICATION_TRACKS,APPLICATION_DEPARTMENTS,APPLICATION_OPENINGS_COLLECTION,
  applicationTrack,trackForApplication,policeTrackEligibility,canManageTrack,
  isCentralApplicationAuthority,cleanOpeningChange}
@@ -48,10 +49,10 @@ function safeReviewerApplication(data){
   interviewNotes:data.interviewNotes||null,
   quizSummary:data.quiz?.total?{total:data.quiz.total,
    correctCount:data.quiz.correctCount,version:data.quiz.version}:null,
-  quizChoices:data.quiz?.answers?publicApplicationQuestions(data.department,
-   data.quiz.version==='2026-12-motard-v1'?'politie_motard':undefined).questions.map(q=>({
-   question:q.prompt,answer:q.options.find(x=>x.value===data.quiz.answers[q.id])?.label||'—'
-  })):null};
+  quizChoices:applicationReviewChoices(data.department,data.track||data.department,data.quiz),
+  scenario:data.scenario||null,
+  formElapsedSeconds:Number.isSafeInteger(data.formElapsedSeconds)?data.formElapsedSeconds:null,
+  declaredAiUse:declaredApplicationAiUse(data.declaredAiUse)};
 }
 function evidenceStateFromDoc(data,id,env,now){
  return evaluateSignedServiceEvidence(data,id,env.BPD_FIVEM_EVIDENCE_SECRET,now);
@@ -249,6 +250,18 @@ export function installServiceApplicationRoutes(app,{
     cases:records.filter(x=>x.exists).map(x=>safeApplication(x.data()))});
   }catch{return denied(res,503,'Eigen sollicitaties tijdelijk niet beschikbaar')}
  });
+ // The timer is stateless; expiry or a missing timer never blocks submission.
+ app.post('/api/service-applications/form-timer',ownDiscord,async(req,res)=>{
+  if(!statusOpen(env))return denied(res,503,'Sollicitaties zijn nog gesloten');
+  const track=applicationTrack(req.body?.track);
+  if(!track)return denied(res,400,'Ongeldige sollicitatiecategorie');
+  try{
+   if(!await trackOpen(dbFactory(),track.id))
+    return denied(res,409,'Deze sollicitatie staat momenteel gesloten');
+   return res.json({token:issueApplicationTimer(req.serviceApplicant.id,track.id,now(),
+    env.BPD_FIVEM_EVIDENCE_SECRET)});
+  }catch{return denied(res,503,'Invulduur tijdelijk niet beschikbaar')}
+ });
  app.post('/api/service-applications/submit',ownDiscord,async(req,res)=>{
   if(!statusOpen(env))return denied(res,503,'Sollicitaties zijn nog gesloten');
   let application,interactive;
@@ -276,7 +289,10 @@ export function installServiceApplicationRoutes(app,{
    const key=applicationKey(track.id,id);
    const ref=db.collection(SERVICE_APPLICATION_COLLECTION).doc(key);
    const audit=ref.collection('audit').doc();
-   const at=now().toISOString();
+   const submittedAt=now();
+   const at=submittedAt.toISOString();
+   const formElapsedSeconds=applicationElapsedSeconds(req.body.formTimer,id,track.id,
+    submittedAt,env.BPD_FIVEM_EVIDENCE_SECRET);
    await db.runTransaction(async tx=>{
     const opening=await tx.get(db.collection(APPLICATION_OPENINGS_COLLECTION).doc(track.id));
     const old=await tx.get(ref);
@@ -293,6 +309,8 @@ export function installServiceApplicationRoutes(app,{
      experienceDetails:interactive.experienceDetails,
      expectations:interactive.expectations,strengths:interactive.strengths,
      trainingWilling:interactive.trainingWilling,quiz:interactive.quiz,
+     scenario:interactive.scenario,formElapsedSeconds,
+     declaredAiUse:declaredApplicationAiUse(req.body.declaredAiUse),
      status:rejected?'rejected':'submitted',revision:1,
      eligibilityVerifiedAt:proof.verifiedAt,createdAt:at,updatedAt:at,
      decisionReason:rejected?TRAINING_REFUSAL_REASON:null,

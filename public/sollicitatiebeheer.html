@@ -103,6 +103,10 @@ html[data-bpd-theme="light"] .status{color:#204668;background:#e9f1fa}
 <option value="rejected">Afgewezen</option>
 <option value="withdrawn">Ingetrokken</option>
 </select></label>
+<label>AI-hulp (zelf opgegeven)<select id="caseAiUse">
+<option value="">Alles</option><option value="none">Geen AI-hulp</option>
+<option value="language">Taal of spelling</option><option value="content">Inhoud</option>
+<option value="unknown">Niet opgegeven</option></select></label>
 <label>Zoek kandidaat (Discord-ID)<input id="caseSearch" type="search" inputmode="numeric" autocomplete="off" placeholder="Volledig Discord-ID" aria-label="Filter op Discord-ID of zoek een volledig ID"></label>
 <button id="caseSearchButton" class="action secondary" type="button">Zoek volledig ID</button>
 <button id="refresh" class="action" type="button">Vernieuwen</button>
@@ -132,6 +136,7 @@ const fmt=value=>typeof value==='string'&&Number.isFinite(Date.parse(value))?
  new Date(value).toLocaleString('nl-BE',{timeZone:'Europe/Brussels',
   day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}):
  'Onbekend';
+const aiUseLabels={none:'Geen AI-hulp',language:'Taal of spelling',content:'Inhoud'};
 let auth=null,authSdk=null,rows=[],canDecide=false,canOverride=false,visibleCount=5,limited=false;
 let trackCatalog=[],openingState=null,instructorTrack=null;
 let sandboxHistory=[],sandboxCurrent=null,sandboxEpoch=0;
@@ -297,6 +302,7 @@ function render(){
  const search=$('caseSearch').value.trim();
  const filtered=rows.filter(x=>(!$('caseStatus').value||x.status===$('caseStatus').value)&&
    (!$('caseTrack').value||(x.track||x.department)===$('caseTrack').value)&&
+   (!$('caseAiUse').value||(x.declaredAiUse||'unknown')===$('caseAiUse').value)&&
    (!search||String(x.discordId||'').includes(search)));
  $('matchSummary').textContent=filtered.length+' passende dossiers van '+rows.length+
    ' geladen'+(limited?' (maximaal 100 geladen; verfijn je selectie)':'')+'.';
@@ -321,6 +327,13 @@ function render(){
   const stamp=document.createElement('small');
   stamp.textContent='Ingediend '+fmt(item.createdAt)+' · Gewijzigd '+fmt(item.updatedAt);
   card.append(stamp);
+  const reviewMeta=document.createElement('p');reviewMeta.className='note';
+  const seconds=item.formElapsedSeconds;
+  const elapsed=Number.isSafeInteger(seconds)&&seconds>=0?
+   Math.floor(seconds/60)+' min '+seconds%60+' s':'niet gemeten';
+  reviewMeta.textContent='Verstreken invultijd (incl. pauzes): '+elapsed+
+   ' · AI-hulp (zelf opgegeven): '+(aiUseLabels[item.declaredAiUse]||'Niet opgegeven');
+  card.append(reviewMeta);
   const details=document.createElement('details');
   const summary=document.createElement('summary');summary.textContent='Motivering bekijken';
   const note=document.createElement('p');note.className='note';note.textContent=item.motivation||'—';
@@ -361,6 +374,13 @@ function render(){
    details.append(training);
   }
   card.append(details);
+  if(item.scenario?.prompt&&item.scenario?.answer){
+   const scenario=document.createElement('details');
+   const title=document.createElement('summary');title.textContent='Scenarioantwoord';
+   const prompt=document.createElement('p');prompt.textContent=item.scenario.prompt;
+   const answer=document.createElement('p');answer.className='note';answer.textContent=item.scenario.answer;
+   scenario.append(title,prompt,answer);card.append(scenario);
+  }
   if(item.quizSummary){
    const quiz=document.createElement('details');
    const quizTitle=document.createElement('summary');
@@ -577,7 +597,7 @@ $('caseTrack').onchange=()=>{visibleCount=5;render()};
 $('openingTrack').onchange=()=>void loadOpening();
 $('openingRefresh').onclick=()=>void loadOpening();
 $('openingToggle').onclick=()=>void toggleOpening();
-$('caseStatus').onchange=()=>{visibleCount=5;render()};
+$('caseStatus').onchange=$('caseAiUse').onchange=()=>{visibleCount=5;render()};
 $('caseSearch').addEventListener('input',()=>{visibleCount=5;render()});
 $('caseSearchButton').onclick=()=>{
  const search=$('caseSearch').value.trim();

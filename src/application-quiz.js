@@ -1,3 +1,4 @@
+import {specialtyQuestions,applicationScenarioPrompts} from './application-specialty-questions.js';
 // Server-owned question bank. Correct answers and scores NEVER reach candidate APIs.
 // Scores are advisory for human reviewers; no automatic quiz pass/fail.
 const common=[
@@ -101,16 +102,36 @@ const motard=[
 const DEPTS=new Set(Object.keys(specific));
 const LABELS=['A','B','C','D'];
 const err=message=>Object.assign(Error(message),{status:400});
-const versionFor=(department,track)=>department==='politie'&&track==='politie_motard'?'2026-12-motard-v1':'2026-11-v1';
-function bank(department,track){
- if(!DEPTS.has(department))throw err('Onbekende sollicitatiedienst');
- return [...common,...(versionFor(department,track)==='2026-12-motard-v1'?motard:specific[department])];
+function trackQuestions(department,track){
+ if(department==='burger')return specialtyQuestions.burger;
+ if(department!=='politie'||track==='burger')return null;
+ return track==='politie_motard'?motard:
+  Object.hasOwn(specialtyQuestions,track)?specialtyQuestions[track]:null;
 }
+function versionFor(department,track){
+ if(!trackQuestions(department,track))return '2026-11-v1';
+ const category=department==='burger'?'burger':track.replace(/^politie_/,'');
+ return '2026-12-'+category+'-v1';
+}
+function bank(department,track,legacy=false){
+ if(!DEPTS.has(department))throw err('Onbekende sollicitatiedienst');
+ return [...common,...(!legacy&&trackQuestions(department,track)||specific[department])];
+}
+const publicQuestions=rows=>rows.map(([id,prompt,options])=>({
+ id,prompt,options:options.map((label,i)=>({value:LABELS[i],label}))
+}));
 export function publicApplicationQuestions(department,track){
  return {department,version:versionFor(department,track),
-  questions:bank(department,track).map(([id,prompt,options])=>({
-   id,prompt,options:options.map((label,i)=>({value:LABELS[i],label}))
-  }))};
+  questions:publicQuestions(bank(department,track)),
+  scenario:applicationScenarioPrompts[track||department]?.[0]||null};
+}
+export function applicationReviewChoices(department,track,quiz){
+ if(!DEPTS.has(department)||!quiz?.answers)return null;
+ const rows=quiz.version==='2026-11-v1'?bank(department,undefined,true):
+  quiz.version===versionFor(department,track)?bank(department,track):null;
+ return rows?publicQuestions(rows).map(q=>({
+  question:q.prompt,answer:q.options.find(x=>x.value===quiz.answers[q.id])?.label||'—'
+ })):null;
 }
 export function evaluateApplicationAnswers(department,answers,track){
  const questions=bank(department,track);
@@ -148,6 +169,8 @@ export function cleanInteractiveApplication(body,department,track){
  const quiz=body.trainingWilling===false?null:
   evaluateApplicationAnswers(department,body.quizAnswers,track);
  const full=body.trainingWilling===true;
+ const prompt=full?applicationScenarioPrompts[track||department]?.[0]:null;
+ const scenario=prompt?{prompt,answer:validText(body?.scenarioAnswer,30,2000,'Scenarioantwoord')}:null;
  const age=full?body.applicantAge:null;
  if(full&&(!Number.isSafeInteger(age)||age<1||age>120))
   throw err('Vul je leeftijd in als geheel getal tussen 1 en 120');
@@ -167,7 +190,7 @@ export function cleanInteractiveApplication(body,department,track){
   experienceDetails:validText(body?.experienceDetails||'',0,1500,'Ervaring'),
   expectations:validText(body?.expectations||'',0,1200,'Verwachtingen'),
   strengths:validText(body?.strengths||'',0,1200,'Sterke punten'),
-  quiz
+  quiz,scenario
  };
 }
 export const TRAINING_REFUSAL_REASON='Automatisch geweigerd: kandidaat heeft NEE geantwoord op de verplichte opleidingsbereidheid. Een opleiding volgen is een toelatingsvoorwaarde.';

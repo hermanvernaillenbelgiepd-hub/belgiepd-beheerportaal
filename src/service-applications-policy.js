@@ -25,7 +25,7 @@ export function cleanServiceApplication(body){
    Object.keys(body).some(k=>!['department','motivation','track','applicantName',
     'trainingWilling','experienceLevel','experienceDetails','expectations',
     'strengths','quizAnswers','applicantAge','introduction','followsYoungerLeader',
-    'respectsHierarchy'].includes(k)))
+    'respectsHierarchy','scenarioAnswer','formTimer','declaredAiUse'].includes(k)))
   throw error('Onbekende velden in sollicitatie');
  const track=trackForApplication(body.department,body.track);
  if(!track)throw error('Kies een bestaande sollicitatie binnen de juiste hulpdienst');

@@ -1,7 +1,8 @@
+import {APPLICATION_TRACKS} from '../src/application-tracks-policy.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {publicApplicationQuestions,evaluateApplicationAnswers,cleanInteractiveApplication,
- TRAINING_REFUSAL_REASON,countIntroductionSentences} from '../src/application-quiz.js';
+ TRAINING_REFUSAL_REASON,countIntroductionSentences,applicationReviewChoices} from '../src/application-quiz.js';
 
 const departments=['politie','brandweer','ambulance','depannage','burger'];
 test('each department exposes exactly eight questions but never answer keys or scoring',()=>{
@@ -33,7 +34,7 @@ test('training willingness is an explicit boolean and refusal reason is determin
  const body={applicantName:'Test Kandidaat',applicantAge:25,
   introduction:'Ik woon in België. Ik werk graag samen. Ik luister naar anderen. Ik wil nieuwe dingen leren. Ik neem verantwoordelijkheid.',
   followsYoungerLeader:true,respectsHierarchy:true,experienceLevel:'none',
-  experienceDetails:'',expectations:'',strengths:'',quizAnswers,trainingWilling:false};
+  experienceDetails:'',expectations:'',strengths:'',scenarioAnswer:'Ik bespreek de afspraken eerst met de ploeg en communiceer rustig met de speler.',quizAnswers,trainingWilling:false};
  let cleaned=cleanInteractiveApplication(body,'depannage');
  assert.equal(cleaned.trainingWilling,false);
  assert.equal(cleaned.quiz,null);
@@ -52,7 +53,7 @@ test('Five-sentence presentation and age are validated; hierarchy answers are hu
  const body={trainingWilling:true,applicantName:'Roleplay Kandidaat',applicantAge:19,
   introduction:'Ik ben een nieuwe speler. Ik speel graag samen. Ik luister naar anderen. Ik kan rustig communiceren. Ik volg graag opleidingen.',
   followsYoungerLeader:false,respectsHierarchy:false,
-  experienceLevel:'none',experienceDetails:'',expectations:'',strengths:'',quizAnswers};
+  experienceLevel:'none',experienceDetails:'',expectations:'',strengths:'',scenarioAnswer:'Ik bespreek de afspraken eerst met de ploeg en communiceer rustig met de speler.',quizAnswers};
  assert.equal(countIntroductionSentences(body.introduction),5);
  const record=cleanInteractiveApplication(body,'depannage');
  assert.equal(record.applicantAge,19);
@@ -88,4 +89,42 @@ test('MOTARD uses distinct specialty questions without reinterpreting historical
  assert.equal(evaluateApplicationAnswers('politie',newAnswers,'politie_motard').version,selected.version);
  assert.equal(evaluateApplicationAnswers('politie',oldAnswers).version,original.version);
  assert.equal(JSON.stringify(selected).includes('correctCount'),false);
+});
+
+test('every configured specialization has its own question series and historical police answers remain readable',()=>{
+ const old=publicApplicationQuestions('politie');
+ const specialized=APPLICATION_TRACKS.filter(t=>t.department==='politie');
+ const seen=new Set();
+ for(const track of specialized){
+  const bank=publicApplicationQuestions('politie',track.id);
+  assert.equal(bank.questions.length,8);
+  assert.ok(bank.version!=='2026-11-v1');
+  for(const question of bank.questions.slice(4)){
+   assert.equal(seen.has(question.id),false);
+   seen.add(question.id);
+  }
+  const oldAnswers=Object.fromEntries(old.questions.map(q=>[q.id,'D']));
+  const historical=applicationReviewChoices('politie',track.id,{version:old.version,answers:oldAnswers});
+  assert.equal(historical[4].question,old.questions[4].prompt);
+  assert.equal(historical[4].answer,old.questions[4].options[3].label);
+  const evaluated=evaluateApplicationAnswers('politie',Object.fromEntries(bank.questions.map(q=>[q.id,'A'])),track.id);
+  assert.equal(applicationReviewChoices('politie',track.id,evaluated)[4].question,bank.questions[4].prompt);
+ }
+});
+test('fictional open scenarios are present for the requested categories',()=>{
+ for(const category of ['politie_ae','politie_k9','politie_to','brandweer','ambulance','depannage','burger']){
+  const dept=category.startsWith('politie_')?'politie':category;
+  const bank=publicApplicationQuestions(dept,category);
+  assert.equal(typeof bank.scenario,'string');
+  assert.match(bank.scenario,/FiveM|fictieve/);
+  const body={trainingWilling:true,applicantName:'Roleplay Kandidaat',applicantAge:19,
+   introduction:'Ik ben een nieuwe speler. Ik speel graag samen. Ik luister naar anderen. Ik kan rustig communiceren. Ik volg graag opleidingen.',
+   followsYoungerLeader:true,respectsHierarchy:true,experienceLevel:'none',
+   quizAnswers:Object.fromEntries(bank.questions.map(q=>[q.id,'A']))};
+  assert.throws(()=>cleanInteractiveApplication(body,dept,category),/Scenarioantwoord/);
+  const answer='Ik overleg eerst met de andere deelnemers zodat iedereen weet wat is afgesproken.';
+  assert.deepEqual(cleanInteractiveApplication({...body,scenarioAnswer:answer},dept,category).scenario,{prompt:bank.scenario,answer});
+ }
+ assert.match(publicApplicationQuestions('burger','burger').scenario,/origineel FiveM-burgerscenario/);
+ assert.equal(publicApplicationQuestions('politie','politie_motard').scenario,null);
 });

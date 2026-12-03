@@ -71,6 +71,7 @@ async function withServer(options,run){
     introduction:'Ik woon in België. Ik werk graag samen. Ik luister naar anderen. Ik wil nieuwe dingen leren. Ik neem verantwoordelijkheid.',
     followsYoungerLeader:true,respectsHierarchy:true,experienceLevel:'none',
     experienceDetails:'',expectations:'',strengths:'',trainingWilling:true,
+    scenarioAnswer:'Ik verduidelijk eerst de afspraken met de ploeg en leg ze uit aan de betrokken speler.',
     quizAnswers:Object.fromEntries(questions.map(q=>[q.id,q.options[0].value])),...body};
   }
   const response=await fetch(base+path,{method,headers:{Authorization:'Bearer '+token,
@@ -553,4 +554,45 @@ test('TESTMODUS is independent of real openings, restricted to verified police O
   assert.equal((await api('test-mode')).status,200);
  });
  assert.equal(db.docs.size,0);
+});
+
+test('elapsed time and AI self-disclosure are confined to authorized reviewers',async()=>{
+ const db=mockDb();let reviewer=leader;
+ const opts=options({db,getActor:()=>reviewer});
+ let time=now;opts.now=()=>time;
+ await withServer(opts,async api=>{
+  const before=db.docs.size;
+  let r=await api('form-timer','POST',{track:'ambulance'});
+  assert.equal(r.status,409);
+  r=await api('form-timer','POST',{track:'depannage'});
+  assert.equal(r.status,200);assert.equal(db.docs.size,before);
+  assert.deepEqual(Object.keys(r.data),['token']);
+  const formTimer=r.data.token;
+  r=await api('telemetry','POST',{discordId:id,totalPlaySeconds:40000,
+   firstServerJoinAt:'2026-11-01T00:00:00.000Z'},secret);
+  assert.equal(r.status,202);
+  time=new Date(now.valueOf()+103000);
+  const payload={department:'depannage',formTimer,declaredAiUse:'language',
+   motivation:'Ik wil de depannagedienst versterken en alle nodige opleidingen volgen.'};
+  r=await api('submit','POST',{...payload,scenarioAnswer:'te kort'});
+  assert.equal(r.status,400);
+  r=await api('submit','POST',payload);
+  assert.equal(r.status,201);
+  for(const key of ['formElapsedSeconds','declaredAiUse','scenario','formTimer'])
+   assert.equal(Object.hasOwn(r.data,key),false);
+  r=await api('me');
+  assert.equal(r.status,200);
+  for(const key of ['formElapsedSeconds','declaredAiUse','scenario','formTimer'])
+   assert.equal(Object.hasOwn(r.data.cases[0],key),false);
+  r=await api('review?dept=depannage');
+  assert.equal(r.data.cases[0].formElapsedSeconds,103);
+  assert.equal(r.data.cases[0].declaredAiUse,'language');
+  assert.match(r.data.cases[0].scenario.answer,/ploeg/);
+  assert.equal(Object.hasOwn(r.data.cases[0],'formTimer'),false);
+  r=await api('review?dept=depannage&discordId='+id);
+  assert.equal(r.data.cases[0].formElapsedSeconds,103);
+  reviewer={...leader,departments:['brandweer'],departmentRoles:{brandweer:'officierenkader'}};
+  r=await api('review?dept=depannage');
+  assert.equal(r.status,403);
+ });
 });

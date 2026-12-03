@@ -228,6 +228,8 @@ app.use('/api/visual-layers',express.json({limit:'4kb',strict:true}));
 app.use('/api/training',express.json({limit:'8kb',strict:true}));
 app.use('/api/training-requests',express.json({limit:'4kb',strict:true}));
 app.use('/api/training-specialty',express.json({limit:'4kb',strict:true}));
+// The longer written answers can exceed the old 8KB cap in Unicode.
+app.use('/api/service-applications/submit',express.json({limit:'48kb',strict:true}));
 app.use('/api/service-applications',express.json({limit:'8kb',strict:true}));
 app.use('/api/training-pathway',express.json({limit:'4kb',strict:true}));
 app.use('/api/training-planning',express.json({limit:'8kb',strict:true}));
