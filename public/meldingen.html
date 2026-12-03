@@ -378,7 +378,7 @@ html[data-bpd-theme="dark"] .notification-page .notification-fold > summary .pil
   <div id="policePromotionList" aria-live="polite"></div>
  </details>
 </section>
-<section id="policePromotionArchive" class="panel notification-tile" hidden><details class="notification-fold"><summary>Politie · Archief promotievoorstellen <span id="policePromotionArchiveCount" class="pill">0</span></summary><p>Afgehandelde voorstellen blijven oproepbaar, inclusief motivering en aanvullingen.</p><div id="policePromotionArchiveList"></div></details></section>
+<section id="policePromotionArchive" class="panel notification-tile" hidden><details class="notification-fold"><summary>Politie · Besluiten promotievoorstellen <span id="policePromotionArchiveCount" class="pill">0 ongelezen</span></summary><p>Gelezen besluiten verdwijnen uit je actieve overzicht. Het archief en de dossierhistoriek blijven behouden.</p><div id="policePromotionArchiveList"></div></details></section>
 
 <section id="sivTrainingRestrictionPanel" class="panel notification-tile notification-tile--action" hidden>
  <details class="notification-fold" id="sivTrainingRestrictionFold" open>
@@ -1189,8 +1189,18 @@ async function loadPolicePromotionArchive(){
  const panel=$('policePromotionArchive'),list=$('policePromotionArchiveList');
  try{
   const result=await api('/api/police-promotions/archive');
-  const rows=result.archive||[];panel.hidden=!rows.length;list.replaceChildren();
-  $('policePromotionArchiveCount').textContent=String(rows.length);
+  const rows=result.archive||[],unread=rows.filter(p=>!p.readAt);panel.hidden=!rows.length;list.replaceChildren();
+  $('policePromotionArchiveCount').textContent=String(unread.length)+' ongelezen';
+  if(unread.length){
+   const bulk=document.createElement('button');bulk.type='button';bulk.textContent='Alle getoonde afgehandelde voorstellen als gelezen markeren ('+unread.length+')';
+   bulk.onclick=async()=>{if(!confirm('Alle getoonde afgehandelde voorstellen uit je actieve overzicht verwijderen? De historiek blijft behouden.'))return;bulk.disabled=true;
+    try{for(let i=0;i<unread.length;i+=100){const response=await api('/api/police-promotions/read',{ids:unread.slice(i,i+100).map(p=>p.id)});if(response.saved!==true)throw Error('Leesbevestiging niet opgeslagen')}
+     feedback('Afgehandelde promotievoorstellen gemarkeerd als gelezen.');
+    }catch(e){feedback(e.message,true)}
+    finally{await loadPolicePromotionArchive();window.dispatchEvent(new Event('bpd-notifications-refresh'))}
+   };
+   list.append(bulk);
+  }
   for(const p of rows){
    const row=document.createElement('div');row.className='item';
    const title=document.createElement('strong');title.textContent=p.name+' · '+(p.status==='approved'?'GOEDGEKEURD':'AFGEWEZEN');
@@ -1202,7 +1212,13 @@ async function loadPolicePromotionArchive(){
    const link=document.createElement('a');link.href='/dossiercentrum.html?'+new URLSearchParams({dept:'politie',discordId:p.discordId});link.textContent='Bekijk dossier';
    const add=document.createElement('button');add.type='button';add.textContent='Aanvulling toevoegen';
    add.onclick=async()=>{const note=prompt('Aanvullende motivering (5–1000 tekens):');if(note===null)return;add.disabled=true;try{await api('/api/police-promotions/'+encodeURIComponent(p.id)+'/supplement',{note});await loadPolicePromotionArchive()}catch(e){feedback(e.message,true);add.disabled=false}};
-   const controls=document.createElement('div');controls.className='actions';controls.append(link,add);row.append(controls);list.append(row);
+   const controls=document.createElement('div');controls.className='actions';controls.append(link,add);
+   if(!p.readAt){
+    const read=document.createElement('button');read.type='button';read.textContent='Gelezen / uit overzicht';
+    read.onclick=async()=>{read.disabled=true;try{const response=await api('/api/police-promotions/read',{ids:[p.id]});if(response.saved!==true)throw Error('Leesbevestiging niet opgeslagen');await loadPolicePromotionArchive();window.dispatchEvent(new Event('bpd-notifications-refresh'))}catch(e){feedback(e.message,true);read.disabled=false}};
+    controls.append(read);
+   }else{const receipt=document.createElement('small');receipt.className='read-receipt';receipt.textContent='✓ Gelezen op '+(requestTime(p.readAt)||'onbekende datum');row.append(receipt)}
+   row.append(controls);notificationArchiveRow(list,row,Boolean(p.readAt));
   }
   if(result.limited)list.append(document.createTextNode('Archief beperkt tot 500 resultaten. Verdere historiek blijft in de dossiers.'));
  }catch(e){panel.hidden=true}
@@ -1214,7 +1230,7 @@ async function loadPolicePromotions(){
  try{
   const result=await api('/api/police-promotions/pending');
   const pending=Array.isArray(result.pending)?result.pending:[];
-  void loadPolicePromotionArchive();
+  await loadPolicePromotionArchive();
   $('policePromotionCount').textContent=String(pending.length);
   if(!pending.length)return;
   panel.hidden=false;
@@ -1290,9 +1306,10 @@ async function loadPolicePromotions(){
     if(!confirm('Promotievoorstel voor '+proposal.name+' afwijzen?'))return;
     reject.disabled=true;
     try{
-     await api('/api/police-promotions/'+encodeURIComponent(proposal.id)+'/decision',{
+     const result=await api('/api/police-promotions/'+encodeURIComponent(proposal.id)+'/decision',{
       decision:'reject',reason:reason.trim()
      });
+     if(result.saved!==true||result.status!=='rejected')throw Error('Geen bevestigde afwijzing');
      feedback('Promotievoorstel afgewezen en in het personeelsdossier gelogd.');
      window.dispatchEvent(new Event('bpd-notifications-refresh'));
      await loadPolicePromotions();
