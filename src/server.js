@@ -1205,7 +1205,7 @@ installRegistrationRoutes(app,{requireUser:requireDossierUser,getSnapshot});
 installSanctionOverviewRoutes(app,{requireUser:requireDossierUser,getSnapshot});
 installBasicObservationRoutes(app,{requireUser:requireDossierUser,getSnapshot});
 const weekreportArchiver=installManagementRoutes(app,{requireUser:requireDossierUser,requireMemberUser:requireUser,getSnapshot});
-installPolicePromotionRoutes(app,{requireUser:requireDossierUser,getSnapshot});
+installPolicePromotionRoutes(app,{requireUser:requireDossierUser,getSnapshot,onPersonnelChanged:()=>{cache.expires=0;dossierCache.expires=0;invalidatePersonnelLifecycle();}});
 installCallsignRoutes(app,{requireUser,getSnapshot,onPersonnelChanged:()=>{cache.expires=0;dossierCache.expires=0;}});
 installCallsignBotRoutes(app);
 installTemporaryCallIntakeRoutes(app,{getSnapshot});

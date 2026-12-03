@@ -4528,9 +4528,9 @@ function sheetCaseRows(entries,limited){
       x.previousRank+' → '+x.newRank+
         (x.previousCall&&x.newCall?' · '+x.previousCall+' → '+x.newCall:''):
       x.type==='promotievoorstel'&&x.proposalStatus==='approved'?
-        x.proposedRank+' · EFFECTIEF '+x.effectiveRank+' ('+x.effectiveCall+')':
+        x.proposedRank+' · EFFECTIEF '+x.effectiveRank+' ('+x.effectiveCall+') · '+(x.decisionReason||'')+ (x.decisionSupplements||[]).map(n=>' · Aanvulling: '+n.text+' ('+n.byName+')').join(''):
       x.type==='promotievoorstel'&&x.proposalStatus==='rejected'?
-        x.proposedRank+' · AFGEWEZEN · '+(x.decisionReason||''):
+        x.proposedRank+' · AFGEWEZEN · '+(x.decisionReason||'')+(x.decisionSupplements||[]).map(n=>' · Aanvulling: '+n.text+' ('+n.byName+')').join(''):
       x.proposedRank||x.newName||x.newFunction||x.details||x.movement||'—',
     sheetWho(x)],
     'Geen personeelsbewegingen geregistreerd.',limited);

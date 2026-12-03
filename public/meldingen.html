@@ -377,6 +377,8 @@ html[data-bpd-theme="dark"] .notification-page .notification-fold > summary .pil
   <div id="policePromotionList" aria-live="polite"></div>
  </details>
 </section>
+<section id="policePromotionArchive" class="panel notification-tile" hidden><details class="notification-fold"><summary>Politie · Archief promotievoorstellen <span id="policePromotionArchiveCount" class="pill">0</span></summary><p>Afgehandelde voorstellen blijven oproepbaar, inclusief motivering en aanvullingen.</p><div id="policePromotionArchiveList"></div></details></section>
+
 <section id="sivTrainingRestrictionPanel" class="panel notification-tile notification-tile--action" hidden>
  <details class="notification-fold" id="sivTrainingRestrictionFold" open>
   <summary>🚫 SIV/WPR · Prioritair rijden <span id="sivTrainingRestrictionCount" class="pill">0</span></summary>
@@ -1162,6 +1164,28 @@ async function load(){
  });
  return refreshInFlight;
 }
+async function loadPolicePromotionArchive(){
+ const panel=$('policePromotionArchive'),list=$('policePromotionArchiveList');
+ try{
+  const result=await api('/api/police-promotions/archive');
+  const rows=result.archive||[];panel.hidden=!rows.length;list.replaceChildren();
+  $('policePromotionArchiveCount').textContent=String(rows.length);
+  for(const p of rows){
+   const row=document.createElement('div');row.className='item';
+   const title=document.createElement('strong');title.textContent=p.name+' · '+(p.status==='approved'?'GOEDGEKEURD':'AFGEWEZEN');
+   const info=document.createElement('p');info.textContent=p.originalRank+' → '+(p.approvedRank||p.proposedRank)+(p.approvedCall?' · '+p.approvedCall:'')+' · '+displayLeaveDate(p.eventDate)+' · Voorgesteld door '+p.proposedBy;
+   const proposal=document.createElement('p');proposal.textContent=p.details;
+   const decision=document.createElement('p');decision.textContent='Besluit: '+p.decisionReason+' · '+p.decidedBy+(p.decidedAt?' · '+new Date(p.decidedAt).toLocaleString('nl-BE',{timeZone:'Europe/Brussels'}):'');
+   row.append(title,info,proposal,decision);
+   for(const n of p.supplements||[]){const text=document.createElement('p');text.textContent='Aanvulling · '+n.by+' · '+new Date(n.date).toLocaleDateString('nl-BE')+': '+n.text;row.append(text)}
+   const link=document.createElement('a');link.href='/dossiercentrum.html?'+new URLSearchParams({dept:'politie',discordId:p.discordId});link.textContent='Bekijk dossier';
+   const add=document.createElement('button');add.type='button';add.textContent='Aanvulling toevoegen';
+   add.onclick=async()=>{const note=prompt('Aanvullende motivering (5–1000 tekens):');if(note===null)return;add.disabled=true;try{await api('/api/police-promotions/'+encodeURIComponent(p.id)+'/supplement',{note});await loadPolicePromotionArchive()}catch(e){feedback(e.message,true);add.disabled=false}};
+   const controls=document.createElement('div');controls.className='actions';controls.append(link,add);row.append(controls);list.append(row);
+  }
+  if(result.limited)list.append(document.createTextNode('Archief beperkt tot 500 resultaten. Verdere historiek blijft in de dossiers.'));
+ }catch(e){panel.hidden=true}
+}
 async function loadPolicePromotions(){
  const panel=$('policePromotionPanel'),list=$('policePromotionList');
  panel.hidden=true;list.replaceChildren();
@@ -1169,6 +1193,7 @@ async function loadPolicePromotions(){
  try{
   const result=await api('/api/police-promotions/pending');
   const pending=Array.isArray(result.pending)?result.pending:[];
+  void loadPolicePromotionArchive();
   $('policePromotionCount').textContent=String(pending.length);
   if(!pending.length)return;
   panel.hidden=false;
@@ -1177,12 +1202,14 @@ async function loadPolicePromotions(){
    const title=document.createElement('strong');
    title.textContent='⚠ '+proposal.call+' · '+proposal.name+' · Promotievoorstel';
    const note=document.createElement('p');
-   note.textContent=proposal.currentRank+' → '+proposal.proposedRank+
+   note.textContent=(proposal.originalRank||proposal.currentRank)+' → '+proposal.proposedRank+
      ' · Voorgesteld door '+proposal.proposedBy+
      ' · '+displayLeaveDate(proposal.eventDate);
    const details=document.createElement('p');
    details.textContent=proposal.details||'Geen aanvullende motivering';
    const controls=document.createElement('div');controls.className='actions';
+   const localStatus=document.createElement('p');localStatus.setAttribute('role','status');
+   if(proposal.obsolete)localStatus.textContent='Verouderd voorstel: huidige fiche is gewijzigd. Wijs gemotiveerd af.';
    const rank=document.createElement('select');
    rank.setAttribute('aria-label','Goed te keuren graad voor '+proposal.name);
    for(const name of proposal.choices||[]){
@@ -1203,11 +1230,11 @@ async function loadPolicePromotions(){
     }catch(error){feedback('Roepnummervoorstel: '+error.message,true)}
    };
    const dossier=document.createElement('a');
-   dossier.href='/personeelsbeheer.html?'+new URLSearchParams({
-     dept:'politie',discordId:proposal.discordId,fiche:'1'});
+   dossier.href='/dossiercentrum.html?'+new URLSearchParams({
+     dept:'politie',discordId:proposal.discordId});
    dossier.textContent='Bekijk dossier';
    const approve=document.createElement('button');approve.className='primary';
-   approve.type='button';approve.textContent='Promotie goedkeuren';
+   approve.type='button';approve.textContent='Promotie goedkeuren';approve.disabled=proposal.obsolete===true;
    approve.onclick=async()=>{
     const reason=prompt('Officiële motivering van de effectieve promotie (20–500 tekens):',
       'Promotie goedgekeurd na beoordeling van het dossier en het ingediende voorstel.');
@@ -1221,14 +1248,16 @@ async function loadPolicePromotions(){
        ')\nDe personeelsfiche wordt gewijzigd en het dossier gelogd. Discord-rollen blijven afzonderlijk te controleren.'))return;
     approve.disabled=true;
     try{
-     await api('/api/police-promotions/'+encodeURIComponent(proposal.id)+'/decision',{
+     const result=await api('/api/police-promotions/'+encodeURIComponent(proposal.id)+'/decision',{
       decision:'approve',newRank:rank.value,newCall:call.value.trim(),
       reason:reason.trim()
      });
-     feedback('Promotie goedgekeurd: rang, roepnummer en dossierhistoriek bijgewerkt. Controleer de Discord-rol.');
+     if(result.saved!==true||result.status!=='approved')throw Error('Geen bevestigde goedkeuring');
+     if(result.rosterConfirmed!==true){localStatus.textContent='Besluit opgeslagen, personeelslijst nog niet bevestigd. Niet opnieuw goedkeuren.';feedback(localStatus.textContent,true)}
+     else feedback('Promotie bevestigd: '+result.rank+' · '+result.call);
      window.dispatchEvent(new Event('bpd-notifications-refresh'));
-     await loadPolicePromotions();
-    }catch(error){feedback('Promotie niet verwerkt: '+error.message,true);approve.disabled=false}
+     window.location.assign(dossier.href);
+    }catch(error){localStatus.textContent='Promotie niet verwerkt: '+error.message;feedback(localStatus.textContent,true);approve.disabled=false}
    };
    const reject=document.createElement('button');reject.type='button';
    reject.textContent='Voorstel afwijzen';
@@ -1246,10 +1275,10 @@ async function loadPolicePromotions(){
      feedback('Promotievoorstel afgewezen en in het personeelsdossier gelogd.');
      window.dispatchEvent(new Event('bpd-notifications-refresh'));
      await loadPolicePromotions();
-    }catch(error){feedback(error.message,true);reject.disabled=false}
+    }catch(error){localStatus.textContent=error.message;feedback(error.message,true);reject.disabled=false}
    };
    controls.append(rank,call,dossier,approve,reject);
-   row.append(title,note,details,controls);list.append(row);
+   row.append(title,note,details,controls,localStatus);list.append(row);
   }
   if(result.limited)list.append(document.createTextNode(
     'De lijst is afgekapt; verwerk eerst de getoonde voorstellen.'));
