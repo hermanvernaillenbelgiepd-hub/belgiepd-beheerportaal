@@ -307,3 +307,33 @@ test('Informational notice archives preserve pending action and use scoped serve
  assert.ok(calls.includes("new FieldPath('readBy',req.bpd.uid)"));
  assert.ok(calls.includes("'/api/callsigns/temporary-intakes/:id/read',requireUser"));
 });
+
+test('personal promotion decision notices are deduplicated and series scoped',async()=>{
+ const {promotionNoticeRecipients,promotionNoticeVisible}=await import('../src/police-promotion-routes.js');
+ const {SERIES_LEADERS}=await import('../src/training-request-policy.js');
+ const leader=SERIES_LEADERS['01'][0],other=SERIES_LEADERS['02'][0];
+ const subject='123456789012345678',submitter='223456789012345678';
+ const person={dept:'politie',personId:subject,series:'01',call:'316',rank:'Aspirant Inspecteur',status:'ACTIEF'};
+ const roster=[person,...[leader,other,submitter].map(personId=>({dept:'politie',personId,status:'ACTIEF'}))];
+ const proposal={proposedByDiscordId:submitter};
+ const approved=promotionNoticeRecipients(proposal,person,'approved',roster);
+ assert.deepEqual(new Set(approved.map(x=>x.id)),new Set([leader,subject,submitter]));
+ assert.deepEqual(new Set(promotionNoticeRecipients(proposal,person,'rejected',roster).map(x=>x.id)),new Set([leader,submitter]));
+ assert.deepEqual(new Set(promotionNoticeRecipients(proposal,person,'supplement',roster).map(x=>x.id)),new Set([leader,submitter]));
+ assert.equal(promotionNoticeRecipients({proposedByDiscordId:leader},person,'approved',roster).length,2);
+ const actor=id=>({discordId:id,uid:'discord:'+id,departments:['politie']});
+ const notice={recipientDiscordId:leader,recipientRole:'reekshoofd',subjectDiscordId:subject,series:'01',previousCall:'316',call:'400'};
+ assert.equal(promotionNoticeVisible(actor(leader),notice,roster),true);
+ assert.equal(promotionNoticeVisible(actor(other),notice,roster),false);
+ assert.equal(promotionNoticeVisible(actor(leader),notice,[{...person,series:'02'},...roster.slice(1)]),false);
+ assert.equal(promotionNoticeVisible({...actor(leader),portalDeveloperReadOnly:true},notice,roster),false);
+ assert.equal(promotionNoticeVisible(actor(leader),{...notice,call:'920'},roster),false);
+});
+test('promotion inbox and navigation include private read receipts without decision privileges',()=>{
+ const route=read('src/police-promotion-routes.js'),ui=read('public/meldingen.html'),nav=read('public/bpd-navigation.js');
+ assert.ok(route.includes("collection(PROMOTION_NOTICES).doc(actor.discordId).collection('events')"));
+ assert.ok(route.includes('stagePromotionNotices(tx,store'));
+ assert.ok(ui.includes('loadPersonalPromotionNotices'));
+ assert.ok(ui.includes('notificationArchiveRow(list,row,Boolean(p.readAt))'));
+ assert.ok(nav.includes("queue.add('promotion-decision:'+x.id)"));
+});
