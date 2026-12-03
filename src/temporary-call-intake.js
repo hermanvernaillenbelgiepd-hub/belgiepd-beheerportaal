@@ -28,9 +28,19 @@ export function parseTemporaryIntake(raw,guild,now=Date.now()){
   typeof raw.observedAt!=='string'||!Number.isFinite(Date.parse(raw.observedAt))||
   Math.abs(now-Date.parse(raw.observedAt))>BOT_TELEMETRY_MAX_AGE_MS)
   throw fail(400,'Ongeldige of verouderde instroomgegevens');
- const proposed=validateNewPersonnel({dept:'politie',discordId:raw.discordId,name:raw.name,
-  call:raw.temporaryCall,rank:'Agent',reason:'Gecontroleerde toekenning tijdelijk FiveM-roepnummer'});
- return {...proposed,eventId:raw.eventId,guildId:guild,observedAt:raw.observedAt};
+ // The optional legacy FiveM name is deliberately ignored.
+ return {dept:'politie',discordId:raw.discordId,call:raw.temporaryCall,rank:'Agent',
+  eventId:raw.eventId,guildId:guild,observedAt:raw.observedAt};
+}
+export function resolveTemporaryIntakeIdentity(input,member){
+ if(member?.user?.id!==input.discordId)throw fail(403,'Discord-identiteit komt niet overeen');
+ // Match the existing portal OAuth naming convention, never a FiveM alias.
+ const name=member.user.global_name||member.user.username;
+ let proposed;
+ try{proposed=validateNewPersonnel({dept:'politie',discordId:input.discordId,name,
+  call:input.call,rank:'Agent',reason:'Gecontroleerde toekenning tijdelijk FiveM-roepnummer'});}
+ catch{throw fail(409,'Discord-naam vereist kadercontrole');}
+ return {...input,...proposed};
 }
 export function temporaryIntakePlan(roster,person){
  if(!Array.isArray(roster))throw fail(503,'Personeelsbron ontbreekt');
@@ -40,12 +50,15 @@ export function temporaryIntakePlan(roster,person){
   const row=existing[0];
   if(existing.length===1&&!['archived','pending'].includes(row.lifecycleState)&&
    !/^(?:ontslag|verwijderd|geschorst|blacklisted)$/i.test(String(row.status||''))&&
-   sameServiceCall('politie',row.call,person.call)&&normalizedIdentityName(row.name)===normalizedIdentityName(person.name))
+   sameServiceCall('politie',row.call,person.call))
    return 'existing';
   throw fail(409,'Bestaande identiteit vereist kadercontrole; geen nieuw dossier');
  }
- if(police.some(p=>normalizedIdentityName(p.name)===normalizedIdentityName(person.name)))
-  throw fail(409,'Personeelsnaam bestaat al; controleer identiteit');
+ // A shared display name is not an identity. Historical matches alone
+ // require human review to prevent an accidental re-entry under a new ID.
+ if(police.some(p=>['archived','pending'].includes(p.lifecycleState)&&
+   normalizedIdentityName(p.name)===normalizedIdentityName(person.name)))
+  throw fail(409,'Mogelijk eerder dossier; controleer identiteit');
  if(activeCallPersonnel(police).some(p=>sameServiceCall('politie',p.call,person.call)))
   throw fail(409,'Tijdelijk roepnummer is al in gebruik');
  return 'create';
@@ -106,16 +119,17 @@ export function installTemporaryCallIntakeRoutes(app,{getSnapshot,env=process.en
   if(!verifyBotTelemetrySignature(req.bpdRawBody,req.headers,env.BPD_TEMPORARY_CALL_WEBHOOK_SECRET))
    return res.status(401).json({error:'Botverificatie mislukt'});
   try{
-   const person=parseTemporaryIntake(req.body,env.DISCORD_GUILD_ID);
+   const input=parseTemporaryIntake(req.body,env.DISCORD_GUILD_ID);
    const token=discordBotToken(env);
    if(!token)throw fail(503,'Discord-verificatie niet beschikbaar');
-   const reply=await fetch('https://discord.com/api/v10/guilds/'+person.guildId+'/members/'+person.discordId,
+   const reply=await fetch('https://discord.com/api/v10/guilds/'+input.guildId+'/members/'+input.discordId,
     {headers:{Authorization:'Bot '+token},signal:AbortSignal.timeout(5000),redirect:'error'});
    if(reply.status===404)throw fail(409,'Discord-lid niet gevonden');
    if(!reply.ok)throw fail(503,'Discord-verificatie niet beschikbaar');
-   const member=await reply.json(),verified=verifiedBotMember(member,person.discordId);
-   if(member.user?.id!==person.discordId||!verified?.roleIds.includes(POLICE_MEMBER_ROLE))
+   const member=await reply.json(),verified=verifiedBotMember(member,input.discordId);
+   if(member.user?.id!==input.discordId||!verified?.roleIds.includes(POLICE_MEMBER_ROLE))
     throw fail(403,'Actuele Politierol ontbreekt');
+   const person=resolveTemporaryIntakeIdentity(input,member);
    const snap=await getSnapshot({forceRefresh:true,includeArchived:true});
    if(snap.stale||(!(env.BPD_TEST_FIXTURES==='true'&&env.FIREBASE_PROJECT_ID==='belgiepd-test')&&snap.source!=='firestore-primary'))
     throw fail(503,'Gevalideerde personeelsbron ontbreekt');
