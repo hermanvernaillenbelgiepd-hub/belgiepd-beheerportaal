@@ -97,7 +97,8 @@ test('Both fixed-call flows persist series; cadre can manually switch with histo
  const route=src('src/personnel-editor-routes.js');
  const server=src('src/server.js');
  const page=src('public/personeelsbeheer.html');
- assert.match(call,/ensurePoliceSeries\(subject,roster\.data/);
+ assert.ok(call.includes('approveNativeCallsign(getFirestore()'));
+ assert.ok(src('src/native-callsign-approval.js').includes('reservePoliceSeriesWithinTransaction(tx,db,activeCallPersonnel(snapshot.data)'));
  assert.match(route,/reservePoliceSeriesWithinTransaction\(tx,store,snap\.data/);
  assert.match(route,/app\.post\('\/api\/personnel\/politie\/:discordId\/series'/);
  assert.match(route,/canEditSeries\(req\.bpd,staff\)/);

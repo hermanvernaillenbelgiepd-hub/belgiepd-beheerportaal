@@ -48,6 +48,7 @@ import {installPortalLabelRoutes} from './portal-labels.js';
 import {basicObservationTargets,mayReadBasicInbox,basicObservationAccessChecks} from './basic-observation-policy.js';
 import { installCallsignRoutes } from './callsign-routes.js';
 import {installCallsignBotRoutes} from './callsign-bot-routes.js';
+import {installTemporaryCallIntakeRoutes} from './temporary-call-intake.js';
 import {installActivityTelemetryRoutes} from './activity-telemetry-routes.js';
 import {installActivityCenterRoutes} from './activity-center-routes.js';
 import {installCadreActivityRoutes} from './cadre-activity-routes.js';
@@ -1205,6 +1206,7 @@ const weekreportArchiver=installManagementRoutes(app,{requireUser:requireDossier
 installPolicePromotionRoutes(app,{requireUser:requireDossierUser,getSnapshot});
 installCallsignRoutes(app,{requireUser,getSnapshot,onPersonnelChanged:()=>{cache.expires=0;dossierCache.expires=0;}});
 installCallsignBotRoutes(app);
+installTemporaryCallIntakeRoutes(app,{getSnapshot});
 installActivityTelemetryRoutes(app);
 installCallsignSelfServiceRoutes(app,{getSnapshot});
 installMemberDashboardRoutes(app,{getSnapshot,accessList,requireUser});

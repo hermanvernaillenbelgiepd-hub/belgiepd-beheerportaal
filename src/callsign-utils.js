@@ -120,3 +120,8 @@ export function policeSheetUpdates(plan){
       [{range:`POLITIE!D${plan.temporaryPoliceRow}`,values:[['']]}]:[])
   ];
 }
+
+export function temporaryPoliceCall(raw){
+ const value=/^(?:S[- ]?)?(1\d{2})$/i.exec(String(raw??'').trim())?.[1];
+ return value&&value!=='100'?value:null;
+}

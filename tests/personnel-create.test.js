@@ -179,3 +179,135 @@ test('A-INP intake never grants officer promotion or unrestricted exceptional ap
  assert.equal(canAuthoriseExceptionalPoliceRank(officer,'politie'),false);
  assert.equal(canAuthoriseExceptionalPoliceRank(corps,'politie'),true);
 });
+
+import {parseTemporaryIntake,resolveTemporaryIntakeIdentity,temporaryIntakePlan,temporaryIntakeReady} from '../src/temporary-call-intake.js';
+test('Verified temporary intake uses the same native identity before fixed-call eligibility',()=>{
+ const now=Date.parse('2026-12-03T10:00:00Z'),guild='123456789012345678';
+ const payload={eventId:'temporary-event-001',guildId:guild,discordId:person.discordId,
+  name:'Nieuwe Agent',temporaryCall:'112',observedAt:new Date(now).toISOString(),
+  source:'fivem-temporary-call-assigned'};
+ const parsed=parseTemporaryIntake(payload,guild,now);
+ assert.equal(Object.hasOwn(parsed,'name'),false);
+ const discord={user:{id:person.discordId,global_name:'Jente',username:'jente_test'}};
+ const input=resolveTemporaryIntakeIdentity(parsed,discord);
+ assert.equal(input.name,'Jente');
+ const {name,...withoutName}=payload;
+ assert.deepEqual(parseTemporaryIntake(withoutName,guild,now),parsed);
+ assert.throws(()=>resolveTemporaryIntakeIdentity(parsed,{user:{...discord.user,id:guild}}));
+ assert.throws(()=>resolveTemporaryIntakeIdentity(parsed,{user:{id:person.discordId}}));
+ assert.equal(resolveTemporaryIntakeIdentity(parsed,{user:{id:person.discordId,username:'jente_test'}}).name,'jente_test');
+ assert.equal(input.call,'112');assert.equal(input.rank,'Agent');assert.equal(input.dept,'politie');
+ assert.equal(temporaryIntakePlan([],input),'create');
+ const existing={dept:'politie',personId:input.discordId,name:input.name,call:'S-112',status:'In opleiding'};
+ assert.equal(temporaryIntakePlan([existing],input),'existing');
+ assert.equal(temporaryIntakePlan([{...existing,name:'Vorige naam'}],input),'existing');
+ assert.equal(temporaryIntakePlan([{...existing,personId:'555555555555555555',call:'113'}],input),'create');
+ assert.throws(()=>temporaryIntakePlan([{...existing,personId:'555555555555555555',call:'113',lifecycleState:'archived'}],input));
+ for(const conflict of [
+  {...existing,call:'205'},{...existing,lifecycleState:'archived'},
+  {...existing,status:'GESCHORST'},{...existing,personId:'555555555555555555'},
+  {...existing,name:'Andere Agent',personId:'555555555555555555'}
+ ])assert.throws(()=>temporaryIntakePlan([conflict],input));
+ for(const bad of [{...payload,temporaryCall:'100'},{...payload,temporaryCall:'205'},
+  {...payload,rank:'Inspecteur'},{...payload,discordId:1234567890},
+  {...payload,observedAt:'2026-12-02T10:00:00Z'}])
+  assert.throws(()=>parseTemporaryIntake(bad,guild,now));
+ assert.equal(temporaryIntakeReady({}),false);
+ assert.equal(temporaryIntakeReady({...env,BPD_ENABLE_PERSONNEL_WRITES:'true',BPD_ENABLE_TEMPORARY_CALL_INTAKE:'true',
+  BPD_TEMPORARY_CALL_WEBHOOK_SECRET:'temporary-intake-test-key-of-sufficient-length'}),true);
+ assert.equal(temporaryIntakeReady({...env,BPD_ENABLE_PERSONNEL_WRITES:'true',BPD_ENABLE_TEMPORARY_CALL_INTAKE:'true',
+  BPD_TEMPORARY_CALL_WEBHOOK_SECRET:'short'}),false);
+});
+
+import {nativeCallsignReady,nativeCallsignSubject,selectNativeCall,approveNativeCallsign} from '../src/native-callsign-approval.js';
+import {temporaryPoliceCall} from '../src/callsign-utils.js';
+import {personnelCallClaimId,mergePersonnelEdits} from '../src/personnel-editor-policy.js';
+import {focusRow} from '../src/focus-roster-policy.js';
+import {readFileSync} from 'node:fs';
+const nativeEnv={...env,BPD_ENABLE_PERSONNEL_WRITES:'true',BPD_ENABLE_NATIVE_CALLSIGN_APPROVAL:'true',BPD_PERSONNEL_OVERRIDES_ACTIVE:'true'};
+const recruit={dept:'politie',personId:person.discordId,name:'Nieuwe Agent',call:'S-130',rank:'Agent',status:'In opleiding',series:'Instroom',specialties:[]};
+const req={discordId:person.discordId,name:'Andere weergavenaam',temporaryCall:'130',status:'verified',
+ verification:{eligible:true,hasFiveDays:true,hasTenHours:true}};
+test('Native approval requires explicit enablement, canonical identity and valid free number',()=>{
+ assert.equal(nativeCallsignReady(nativeEnv),true);
+ assert.equal(nativeCallsignReady({...nativeEnv,BPD_ENABLE_NATIVE_CALLSIGN_APPROVAL:'false'}),false);
+ assert.equal(nativeCallsignReady({...nativeEnv,BPD_PERSONNEL_OVERRIDES_ACTIVE:'false'}),false);
+ assert.equal(temporaryPoliceCall('S 130'),'130');
+ assert.equal(temporaryPoliceCall('100'),null);
+ assert.equal(nativeCallsignSubject([recruit],req).name,recruit.name);
+ assert.throws(()=>nativeCallsignSubject([{...recruit,call:'205'}],req));
+ assert.throws(()=>nativeCallsignSubject([{...recruit,rank:'Inspecteur'}],req));
+ assert.throws(()=>nativeCallsignSubject([{...recruit,lifecycleState:'archived'}],req));
+ assert.throws(()=>nativeCallsignSubject([recruit],{...req,temporaryCall:'131'}));
+ const o={occupied:new Set([200]),suggested:210};
+ assert.equal(selectNativeCall(o),210);
+ assert.equal(selectNativeCall(o,215),215);
+ assert.throws(()=>selectNativeCall(o,200));
+ assert.throws(()=>selectNativeCall(o,130));
+ const self=readFileSync(new URL('../src/callsign-selfservice-routes.js',import.meta.url),'utf8');
+ assert.ok(self.includes('name:known.length===1?known[0].name:'));
+ assert.ok(self.includes('recentVerifiedProof(proof.data(),id)'));
+ assert.ok(self.includes("!['rejected','approved'].includes(doc.get('status'))"));
+ const route=readFileSync(new URL('../src/callsign-routes.js',import.meta.url),'utf8');
+ assert.ok(route.includes('approveNativeCallsign(getFirestore()'));
+ assert.ok(!route.includes('performPoliceSync'));
+});
+function fakeCallStore(seed){
+ const rows=new Map(Object.entries(seed));let seq=0,commits=0;
+ const ref=path=>({path,id:path.split('/').pop(),collection:n=>collection(path+'/'+n)});
+ const collection=path=>({path,doc:(id='auto'+(++seq))=>ref(path+'/'+id),
+  limit:()=>({query:path})});
+ const snap=(r,source=rows)=>({ref:r,id:r.id,exists:source.has(r.path),
+  data:()=>source.get(r.path),get:k=>source.get(r.path)?.[k]});
+ return {rows,commits:()=>commits,collection,
+  runTransaction:async cb=>{
+   const staged=new Map(rows);let written=false;
+   const tx={get:async r=>{
+    assert.equal(written,false,'transaction must read before writes');
+    if(r.query){
+     const docs=[...rows.keys()].filter(k=>k.startsWith(r.query+'/')&&k.split('/').length===r.query.split('/').length+1).map(k=>snap(ref(k)));
+     return {docs,size:docs.length,empty:!docs.length};
+    }
+    return snap(r);
+   },create:(r,value)=>{written=true;assert.ok(!staged.has(r.path),'duplicate create');staged.set(r.path,value);},
+   set:(r,value,opts)=>{written=true;staged.set(r.path,opts?.merge?{...staged.get(r.path),...value}:value);},
+   update:(r,value)=>{written=true;assert.ok(staged.has(r.path));staged.set(r.path,{...staged.get(r.path),...value});},
+   delete:r=>{written=true;staged.delete(r.path);}};
+   const result=await cb(tx);rows.clear();for(const [k,v] of staged)rows.set(k,v);commits++;return result;
+  }};
+}
+test('Approval moves a native recruit in one transaction, preserves dossier and exports fixed call via FOCUS',async()=>{
+ const id=recruit.personId,key='politie_'+id,oldClaim='bpd_personnel_call_claims/'+personnelCallClaimId('politie','130');
+ const newClaim='bpd_personnel_call_claims/'+personnelCallClaimId('politie','210');
+ const casePath='bpd_cases/'+key;
+ const requestPath='bpd_callsign_requests/'+id;
+ const edits='bpd_personnel_edits/'+key;
+ const seed={
+  [requestPath]:req,
+  ['bpd_personnel_created/'+key]:{...recruit,discordId:id},
+  [oldClaim]:{dept:'politie',discordId:id,call:'130'},
+  ['bpd_temporary_call_reservations/130']:{discordId:id},
+  [casePath]:{discordId:id,call:'130',createdAt:'original'},
+  [casePath+'/entries/old']:{type:'observatie',score:9},
+  ['bpd_personnel_specializations/'+key]:{dept:'politie',discordId:id,revision:1,values:{'Radio BM':{value:'Nee',source:'manual'}}}
+ };
+ const db=fakeCallStore(seed);
+ const snapshot={data:[recruit],source:'firestore-primary',stale:false};
+ const plan={discordId:id,call:210,rank:'Agent',internalLink:'/personeelsbeheer.html?dept=politie&discordId='+id};
+ const officer={discordId:'999999999999999999',name:'Test Officier',call:'930'};
+ const result=await approveNativeCallsign(db,snapshot,req,plan,officer,'discord:'+officer.discordId);
+ assert.equal(result.approved,true);assert.equal(result.series,1);assert.equal(db.commits(),1);
+ assert.equal(db.rows.get(requestPath).status,'approved');
+ assert.equal(db.rows.get(edits).call,'210');assert.equal(db.rows.get(edits).status,'ACTIEF');
+ assert.equal(db.rows.get(casePath).createdAt,'original');assert.equal(db.rows.get(casePath+'/entries/old').score,9);
+ assert.equal(db.rows.get(newClaim).discordId,id);assert.equal(db.rows.has(oldClaim),false);
+ assert.equal(db.rows.has('bpd_temporary_call_reservations/130'),false);
+ const next=mergePersonnelEdits([recruit],[db.rows.get(edits)])[0];
+ const exported=focusRow(next);
+ assert.equal(exported.discordId,id);assert.equal(exported.call,'210');assert.equal(exported.rank,'AP');
+ await assert.rejects(()=>approveNativeCallsign(db,snapshot,req,plan,officer,'discord:'+officer.discordId));
+ assert.equal(db.commits(),1);
+ const conflict=fakeCallStore({...seed,[newClaim]:{dept:'politie',discordId:officer.discordId,call:'210'}});
+ await assert.rejects(()=>approveNativeCallsign(conflict,snapshot,req,plan,officer,'discord:'+officer.discordId));
+ assert.equal(conflict.commits(),0);assert.equal(conflict.rows.get(requestPath).status,'verified');
+});

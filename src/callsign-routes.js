@@ -1,33 +1,26 @@
-import { getFirestore, FieldValue, FieldPath } from 'firebase-admin/firestore';
-import {readPoliceCallOccupation} from './police-call-availability.js';
-import {personnelCallClaimId} from './personnel-editor-policy.js';
+import { getFirestore, FieldValue } from 'firebase-admin/firestore';
+import {nativeCallsignReady,planNativeCallsign,approveNativeCallsign} from './native-callsign-approval.js';
 import {canDecide, canReview, checkApplicant, eligibility, isDiscordId} from './callsign-utils.js';
-import {getPolicePlan, performPoliceSync} from './callsign-sync.js';
-import {initialFixedCallSpecialties,PERSONNEL_SPECIALIZATIONS_COLLECTION} from './specialization-policy.js';
-import {ensurePoliceSeries} from './police-series-store.js';
+
 import {actorFromPersonnel} from './registrations.js';
 const s=x=>String(x??'').trim();
 const timestamp=x=>x?.toDate?.().toISOString()||null;
 const enabled=()=>process.env.BPD_ENABLE_CALLSIGN_REQUESTS==='true';
-const syncEnabled=()=>process.env.BPD_ENABLE_SHEETS_SYNC==='true';
-const fail=(res,error)=>{console.error('Roepnummeraanvraag:',error?.code||error?.message||'onbekend');return res.status(503).json({error:'De aanvraag kon niet worden verwerkt. Controleer de serverlog en de Google Sheets-toegang.'});};
+const syncEnabled=()=>nativeCallsignReady(process.env);
+const fail=(res,error)=>{console.error('Roepnummeraanvraag:',error?.code||error?.message||'onbekend');return res.status(503).json({error:'De aanvraag kon niet worden verwerkt. Controleer de serverlog en de Firestore-personeelsbron.'});};
 export function installCallsignRoutes(app,{requireUser,getSnapshot,onPersonnelChanged=()=>{}}) {
   const permit=(req)=>req.bpd.departments.includes('politie')&&(req.bpd.portalTechnicalMode===true||canReview(req.bpd.role));
   const officer=(req)=>req.bpd.departments.includes('politie')&&(req.bpd.portalTechnicalMode===true||canDecide(req.bpd.role));
   const actor=async req=>actorFromPersonnel(req.bpd,(await getSnapshot()).data);
   const collection=()=>getFirestore().collection('bpd_callsign_requests');
-  // Preview and approval use one policy. Existing sheet slots stay the
-  // authoritative target for this legacy fixed-call workflow.
+  // Preview and approval share the same validated Firestore roster.
   const planFirstFree=async(data,preferredCall)=>{
-    const snap=await getSnapshot({forceRefresh:true});
-    if(snap.stale)throw Object.assign(new Error('De personeelsbron is niet actueel'),{status:503});
-    const occupation=await readPoliceCallOccupation(snap.data);
-    return getPolicePlan(process.env.PERSONNEL_SPREADSHEET_ID,data,{
-      preferredCall,unavailableCalls:[...occupation.occupied]});
+    const snap=await getSnapshot({forceRefresh:true,includeArchived:true});
+    return planNativeCallsign(getFirestore(),snap,data,preferredCall);
   };
   app.get('/api/callsigns/settings',requireUser,(req,res)=>{
     if(!permit(req))return res.status(403).json({error:'Alleen bevoegd politiekader heeft toegang'});
-    res.json({role:req.bpd.role,requestsEnabled:enabled(),sheetSyncEnabled:syncEnabled(),canApprove:officer(req)});
+    res.json({role:req.bpd.role,requestsEnabled:enabled(),sheetSyncEnabled:syncEnabled(),nativeApprovalEnabled:syncEnabled(),approvalSource:'firestore',canApprove:officer(req)});
   });
   app.get('/api/callsigns/requests',requireUser,async(req,res)=>{
     if(!permit(req))return res.status(403).json({error:'Geen toegang'});
@@ -74,144 +67,26 @@ export function installCallsignRoutes(app,{requireUser,getSnapshot,onPersonnelCh
     if(!officer(req))return res.status(403).json({error:'Alleen officierenkader en korpsleiding mogen een toekenning voorbereiden'});
     const id=req.params.discordId;if(!isDiscordId(id))return res.status(400).json({error:'Ongeldige Discord ID'});
     try{const d=await collection().doc(id).get();if(!d.exists)return res.status(404).json({error:'Aanvraag niet gevonden'});if(d.get('status')!=='verified')return res.status(409).json({error:'Voorwaarden zijn nog niet bevestigd'});
-      const plan=await planFirstFree(d.data());res.json({preview:plan,sheetSyncEnabled:syncEnabled()});}
+      const plan=await planFirstFree(d.data());res.json({preview:plan,sheetSyncEnabled:syncEnabled(),nativeApprovalEnabled:syncEnabled(),approvalSource:'firestore'});}
     catch(e){if(e.status)return res.status(e.status).json({error:e.message});if(/Discord ID bestaat|Personeelsnaam bestaat|Geen vrij|onvolledig/i.test(e.message))return res.status(409).json({error:e.message});fail(res,e)}
   });
   app.post('/api/callsigns/requests/:discordId/approve',requireUser,async(req,res)=>{
     if(!officer(req))return res.status(403).json({error:'Uitsluitend officierenkader en korpsleiding mogen goedkeuren'});
-    if(!enabled()||!syncEnabled())return res.status(503).json({error:'Goedkeuring en Sheets-schrijfkoppeling zijn nog niet ingeschakeld'});
-    const id=req.params.discordId;if(!isDiscordId(id))return res.status(400).json({error:'Ongeldige Discord ID'});
-    let plan,approvedBy,locked=false;
-    try{const current=await collection().doc(id).get();if(!current.exists)return res.status(404).json({error:'Aanvraag niet gevonden'});
+    if(!enabled()||!syncEnabled())return res.status(503).json({error:'Native Firestore-goedkeuring staat nog uit'});
+    const id=req.params.discordId;
+    if(!isDiscordId(id))return res.status(400).json({error:'Ongeldige Discord ID'});
+    try{
+      const current=await collection().doc(id).get();
+      if(!current.exists)return res.status(404).json({error:'Aanvraag niet gevonden'});
       if(current.get('status')!=='verified')return res.status(409).json({error:'Aanvraag is niet gecontroleerd of reeds verwerkt'});
-      approvedBy=await actor(req);if(!approvedBy)return res.status(403).json({error:'Account is niet aan een personeelsfiche gekoppeld'});
-      const identity=await getSnapshot({forceRefresh:true,includeArchived:true});
-      if(identity.stale)return res.status(503).json({error:'Archiefcontrole niet actueel'});
-      if(identity.data.some(p=>p.dept==='politie'&&
-        ['archived','pending'].includes(p.lifecycleState)&&
-        (p.personId===id||p.personId!==id&&
-          String(p.name||'').trim().toLocaleLowerCase('nl-BE')===
-          String(current.get('name')||'').trim().toLocaleLowerCase('nl-BE'))))
-        return res.status(409).json({error:'Mogelijk gearchiveerd dossier: herintreding of DC-ID-overdracht eerst controleren'});
-      plan=await planFirstFree(current.data(),req.body?.preferredCall);
-      await getFirestore().runTransaction(async tx=>{
-        const ref=collection().doc(id),claim=getFirestore().collection('bpd_callsign_reservations').doc(String(plan.call));
-        const manualRef=getFirestore().collection('bpd_personnel_call_claims')
-         .doc(personnelCallClaimId('politie',String(plan.call)));
-        const prefixedRef=getFirestore().collection('bpd_personnel_call_claims')
-         .doc(personnelCallClaimId('politie','S'+plan.call));
-        const [doc,already,manual,prefixed]=await Promise.all([
-         tx.get(ref),tx.get(claim),tx.get(manualRef),tx.get(prefixedRef)]);
-        if(!doc.exists||doc.get('status')!=='verified')throw Object.assign(new Error('Aanvraag werd ondertussen gewijzigd'),{status:409});
-        if(already.exists||manual.exists||prefixed.exists)
-         throw Object.assign(new Error('Roepnummer ondertussen gereserveerd; controleer het volgende vrije nummer'),{status:409});
-        tx.create(claim,{discordId:id,approvedBy,createdAt:FieldValue.serverTimestamp()});
-        tx.update(ref,{status:'syncing',selectedPlan:plan,approvedBy,approvedUid:req.bpd.uid,updatedAt:FieldValue.serverTimestamp()});
-      });locked=true;
-      const synced=await performPoliceSync(process.env.PERSONNEL_SPREADSHEET_ID,plan);
-      const store=getFirestore(),batch=store.batch();
-      const request=collection().doc(id),caseRef=store.collection('bpd_cases').doc('politie_'+id);
-      const notice=store.collection('bpd_notices').doc('politie').collection('events').doc();
-      const specialtyRef=store.collection(PERSONNEL_SPECIALIZATIONS_COLLECTION).doc('politie_'+id);
-      const specialtyCurrent=await specialtyRef.get();
-      const defaults=initialFixedCallSpecialties({discordId:id,status:'approved',
-        assignedCall:plan.call,sync:synced});
-      // Set new members' RADIO/BM and SIV/WPR to Ja, including when an
-      // otherwise empty specialization register was created beforehand.
-      // Preserve any explicit/manual review (including Nee or Niet ingevuld).
-      if(defaults){
-        const existing=specialtyCurrent.data();
-        const values=existing?.values&&typeof existing.values==='object'?
-          existing.values:{};
-        const added=Object.fromEntries(Object.entries(defaults).filter(([label])=>{
-          const old=values[label];
-          return !old || (old.source!=='manual'&&
-            (old.value===undefined||old.value===null||old.value==='Niet ingevuld'));
-        }));
-        if(Object.keys(added).length){
-          const at=FieldValue.serverTimestamp();
-          const revision=specialtyCurrent.exists?
-            (Number.isSafeInteger(existing?.revision)?existing.revision:0)+1:1;
-          if(!specialtyCurrent.exists){
-            batch.create(specialtyRef,{dept:'politie',discordId:id,revision,
-              values:added,source:'approved_fixed_callsign',
-              updatedAt:at,updatedByUid:req.bpd.uid,
-              updatedByDiscordId:req.bpd.discordId});
-          }else{
-            // FieldPath handles spaces and slashes in official skill labels.
-            // The updateTime precondition avoids overwriting concurrent edits.
-            const fields=Object.entries(added).flatMap(([label,value])=>
-              [new FieldPath('values',label),value]);
-            batch.update(specialtyRef,...fields,
-              new FieldPath('revision'),revision,
-              new FieldPath('updatedAt'),at,
-              new FieldPath('updatedByUid'),req.bpd.uid,
-              new FieldPath('updatedByDiscordId'),req.bpd.discordId,
-              {lastUpdateTime:specialtyCurrent.updateTime});
-          }
-          for(const label of Object.keys(added)){
-            batch.create(specialtyRef.collection('audit').doc(),{
-              action:'initial_fixed_callsign_specialty',label,
-              previous:values[label]?.value||'Niet ingevuld',
-              value:'Ja',source:'automatic',
-              reason:'Automatisch na gecontroleerde en gesynchroniseerde uitgifte van vast roepnummer 200–299',
-              revision,actorUid:req.bpd.uid,actorDiscordId:req.bpd.discordId,at});
-            batch.create(caseRef.collection('entries').doc(),{
-              type:'activiteit',reportCategory:'activiteit',dept:'politie',
-              subjectDiscordId:id,subjectNameAtCreation:plan.name,
-              subjectCallAtCreation:String(plan.call),
-              eventDate:new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Brussels'}),
-              details:label+': automatisch op Ja na gecontroleerde uitgifte vast roepnummer '+plan.call,
-              registeredBy:approvedBy,source:'automatic_fixed_callsign_specialty',
-              createdAt:at,modifiedAt:null});
-          }
-        }
-      }
-      batch.update(request,{status:'approved',assignedCall:plan.call,sync:synced,syncedAt:FieldValue.serverTimestamp(),updatedAt:FieldValue.serverTimestamp()});
-      batch.set(caseRef,{dept:'politie',discordId:id,name:plan.name,call:String(plan.call),rank:plan.rank,createdFrom:'vaste_roepnummer_aanvraag',createdAt:FieldValue.serverTimestamp()},{merge:true});
-      // De overgang van tijdelijk naar vast hoort bij dezelfde Discord-ID:
-      // één dossier, met een tijdgestempelde personeelsbeweging in het lopende
-      // weekrapport. De rang blijft Agent; dit is geen graadpromotie.
-      batch.create(caseRef.collection('entries').doc(),{
-        type:'personeelsbeweging',reportCategory:'personeelsbeweging',
-        movement:current.get('temporaryCall')?'Tijdelijk naar vast roepnummer':'Eerste vaste roepnummertoekenning',
-        dept:'politie',subjectDiscordId:id,subjectNameAtCreation:plan.name,
-        subjectCallAtCreation:String(plan.call),
-        eventDate:new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Brussels'}),
-        previousCall:String(current.get('temporaryCall')||''),
-        newCall:String(plan.call),
-        details:'Vast roepnummer toegekend: '+String(current.get('temporaryCall')||'—')+
-          ' → '+String(plan.call)+'. Zelfde Discord-ID en personeelsdossier; geen rangpromotie.',
-        registeredBy:approvedBy,source:'approved_fixed_callsign',
-        createdAt:FieldValue.serverTimestamp(),modifiedAt:null
-      });
-      batch.create(notice,{type:'roepnummer_toegekend',dept:'politie',caseId:`politie_${id}`,createdAt:FieldValue.serverTimestamp()});
-      const reservedCall=String(current.get('temporaryCall')||'');
-      if(/^\d{3}$/.test(reservedCall)){
-        const tempRef=store.collection('bpd_temporary_call_reservations').doc(reservedCall);
-        const reservation=await tempRef.get();
-        if(reservation.exists&&reservation.get('discordId')===id)batch.delete(tempRef);
-      }
-      await batch.commit();onPersonnelChanged();
-      // Sheet sync has already been verified. A separate, idempotent
-      // Firestore transaction records the least-populated operational series.
-      // A failed allocation never reverses a completed fixed-call assignment.
-      let series=null,seriesPending=false;
-      try{
-       const roster=await getSnapshot({forceRefresh:true});
-       if(roster.stale)throw Error('Reeksbalans is niet actueel');
-       const subject=roster.data.find(p=>p.dept==='politie'&&p.personId===id)||
-        {dept:'politie',personId:id,call:String(plan.call),series:'Instroom'};
-       series=await ensurePoliceSeries(subject,roster.data,{
-        actorUid:req.bpd.uid,actorDiscordId:req.bpd.discordId,
-        reason:'Eerste vaste roepnummer: automatische evenwichtige reeksindeling'});
-      }catch(err){
-       seriesPending=true;
-       console.warn('Vast roepnummer gesynchroniseerd; reeks nog te controleren:',
-        err?.code||err?.message||'onbekend');
-      }
+      const approvedBy=await actor(req);
+      if(!approvedBy)return res.status(403).json({error:'Account is niet aan een personeelsfiche gekoppeld'});
+      const snapshot=await getSnapshot({forceRefresh:true,includeArchived:true});
+      const plan=await planNativeCallsign(getFirestore(),snapshot,current.data(),req.body?.preferredCall);
+      if(plan.discordId!==id)return res.status(409).json({error:'Aanvraagidentiteit komt niet overeen'});
+      const result=await approveNativeCallsign(getFirestore(),snapshot,current.data(),plan,approvedBy,req.bpd.uid);
       onPersonnelChanged();
-      res.json({approved:true,...synced,series,seriesPending});
-    }catch(e){if(locked){try{await collection().doc(id).update({status:'sync_needs_review',updatedAt:FieldValue.serverTimestamp()});}catch{}} if(e.status)return res.status(e.status).json({error:e.message});if(!locked&&/Discord ID bestaat|Personeelsnaam bestaat|Geen vrij|gewijzigd/i.test(e.message))return res.status(409).json({error:e.message});if(locked)return res.status(503).json({error:'Schrijfactie moet handmatig gecontroleerd worden. NIET opnieuw goedkeuren. Bekijk POLITIE, PolitieInfo en Firestore.'});return fail(res,e)}
+      return res.json(result);
+    }catch(e){if(e.status)return res.status(e.status).json({error:e.message});return fail(res,e)}
   });
 }
