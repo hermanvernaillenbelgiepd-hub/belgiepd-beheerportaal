@@ -208,7 +208,7 @@ test('Verified temporary intake uses the same native identity before fixed-call 
   {...existing,status:'GESCHORST'},{...existing,personId:'555555555555555555'},
   {...existing,name:'Andere Agent',personId:'555555555555555555'}
  ])assert.throws(()=>temporaryIntakePlan([conflict],input));
- for(const bad of [{...payload,temporaryCall:'100'},{...payload,temporaryCall:'205'},
+ for(const bad of [{...payload,temporaryCall:'099'},{...payload,temporaryCall:'205'},
   {...payload,rank:'Inspecteur'},{...payload,discordId:1234567890},
   {...payload,observedAt:'2026-12-02T10:00:00Z'}])
   assert.throws(()=>parseTemporaryIntake(bad,guild,now));
@@ -233,7 +233,7 @@ test('Native approval requires explicit enablement, canonical identity and valid
  assert.equal(nativeCallsignReady({...nativeEnv,BPD_ENABLE_NATIVE_CALLSIGN_APPROVAL:'false'}),false);
  assert.equal(nativeCallsignReady({...nativeEnv,BPD_PERSONNEL_OVERRIDES_ACTIVE:'false'}),false);
  assert.equal(temporaryPoliceCall('S 130'),'130');
- assert.equal(temporaryPoliceCall('100'),null);
+ assert.equal(temporaryPoliceCall('100'),'100');
  assert.equal(nativeCallsignSubject([recruit],req).name,recruit.name);
  assert.throws(()=>nativeCallsignSubject([{...recruit,call:'205'}],req));
  assert.throws(()=>nativeCallsignSubject([{...recruit,rank:'Inspecteur'}],req));
@@ -310,4 +310,22 @@ test('Approval moves a native recruit in one transaction, preserves dossier and 
  const conflict=fakeCallStore({...seed,[newClaim]:{dept:'politie',discordId:officer.discordId,call:'210'}});
  await assert.rejects(()=>approveNativeCallsign(conflict,snapshot,req,plan,officer,'discord:'+officer.discordId));
  assert.equal(conflict.commits(),0);assert.equal(conflict.rows.get(requestPath).status,'verified');
+});
+
+import {selectTemporaryCall,temporarySelfIdentity,temporarySelfReady} from '../src/temporary-call-intake.js';
+test('Temporary self-registration uses 100–199 priority and fresh Police role only',()=>{
+ assert.equal(selectTemporaryCall([],[],[]),100);
+ assert.equal(selectTemporaryCall([{dept:'politie',call:'S-100'}],[{call:'110'}],[{temporaryCall:'120',status:'verified'}]),130);
+ assert.equal(selectTemporaryCall(Array.from({length:10},(_,i)=>({dept:'politie',call:String(100+10*i)}))),105);
+ assert.equal(selectTemporaryCall(Array.from({length:100},(_,i)=>({dept:'politie',call:String(100+i)}))),null);
+ const guild='123456789012345678',now=Date.now(),id=person.discordId;
+ const decoded={uid:'discord:'+id,firebase:{sign_in_provider:'custom'},bpdDiscord:true,bpdGuildId:guild};
+ const member={guildId:guild,roleIds:['1309532438053130326'],username:'Test Agent',verifiedAt:now};
+ assert.deepEqual(temporarySelfIdentity(decoded,member,guild,now),{discordId:id,name:'Test Agent'});
+ assert.equal(temporarySelfIdentity(decoded,{...member,roleIds:[]},guild,now),null);
+ assert.equal(temporarySelfIdentity(decoded,{...member,verifiedAt:now-16*60000},guild,now),null);
+ assert.equal(temporarySelfReady({...nativeEnv,BPD_ENABLE_TEMPORARY_SELF_REGISTRATION:'true'}),true);
+ assert.equal(temporarySelfReady(nativeEnv),false);
+ const page=readFileSync(new URL('../public/discord-status.html',import.meta.url),'utf8');
+ assert.ok(page.includes('registerTemporaryCall'));
 });

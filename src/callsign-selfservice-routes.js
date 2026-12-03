@@ -6,6 +6,9 @@ import {checkApplicant} from './callsign-utils.js';
 import {botTelemetryReady} from './callsign-bot-telemetry.js';
 import {sameServiceCall,activeCallPersonnel} from './personnel-call-ownership.js';
 import {temporaryPoliceCall} from './callsign-utils.js';
+import {temporarySelfReady,temporarySelfIdentity,readTemporaryCallSuggestion,temporaryIntakePlan,registerTemporaryIntake} from './temporary-call-intake.js';
+import {callReservationRefs} from './personnel-call-ownership.js';
+import {validateNewPersonnel} from './personnel-create.js';
 
 const idPattern=/^\d{15,22}$/;
 const PROOF_MAX_AGE=24*60*60*1000;
@@ -20,7 +23,7 @@ export function recentVerifiedProof(value,id,now=Date.now()){
     value?.eligible===true &&value?.hasFiveDays===true&&value?.hasTenHours===true&&
     Number.isFinite(ms)&&ms<=now+60000&&now-ms<=PROOF_MAX_AGE;
 }
-export function installCallsignSelfServiceRoutes(app,{getSnapshot}){
+export function installCallsignSelfServiceRoutes(app,{getSnapshot,onPersonnelChanged=()=>{}}){
   const db=()=>getFirestore();
   async function ownDiscord(req,res,next){
     const token=/^Bearer (\S+)$/.exec(req.get('Authorization')||'')?.[1];
@@ -39,10 +42,50 @@ export function installCallsignSelfServiceRoutes(app,{getSnapshot}){
         return res.status(403).json({error:'Vernieuw eerst je Discord-verificatie'});
       if(managed.get('status')==='blocked')
         return res.status(403).json({error:'Je portaaltoegang is geblokkeerd'});
-      req.selfCallsign={id,member:member.data()};
+      req.selfCallsign={id,decoded,member:member.data()};
       next();
     }catch(error){apiError(res,error)}
   }
+  async function temporaryContext(req){
+    const who=temporarySelfIdentity(req.selfCallsign.decoded,req.selfCallsign.member,process.env.DISCORD_GUILD_ID);
+    if(!who||!temporarySelfReady())return {available:false};
+    const snap=await getSnapshot({forceRefresh:true,includeArchived:true});
+    const fixture=process.env.BPD_TEST_FIXTURES==='true'&&process.env.FIREBASE_PROJECT_ID==='belgiepd-test';
+    if(snap.stale||(!fixture&&snap.source!=='firestore-primary'))throw Object.assign(Error('Actuele primaire personeelsbron ontbreekt'),{status:503});
+    const matches=snap.data.filter(p=>p.dept==='politie'&&p.personId===who.discordId);
+    if(matches.length)return {available:false,existingCall:matches.length===1&&!['archived','pending'].includes(matches[0].lifecycleState)?matches[0].call:null};
+    const call=await readTemporaryCallSuggestion(db(),snap.data);
+    if(call===null)return {available:false,message:'Geen tijdelijk nummer vrij'};
+    const person={...validateNewPersonnel({dept:'politie',discordId:who.discordId,name:who.name,
+      call:String(call),rank:'Agent',reason:'Zelfregistratie met geverifieerde Discord-politierol'}),
+      eventId:'discord-self-'+who.discordId,observedAt:new Date().toISOString()};
+    temporaryIntakePlan(snap.data,person);
+    return {available:true,person,roster:snap.data};
+  }
+  app.get('/api/callsigns/self/temporary',ownDiscord,async(req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    try{
+      const ctx=await temporaryContext(req);
+      return res.json({available:ctx.available,call:ctx.person?.call??null,name:ctx.person?.name??null,
+       existingCall:ctx.existingCall??null,message:ctx.message??null});
+    }catch(error){if(error?.status)return res.status(error.status).json({error:error.message});apiError(res,error)}
+  });
+  app.post('/api/callsigns/self/temporary',ownDiscord,async(req,res)=>{
+    if(!temporarySelfReady())return res.status(503).json({error:'Zelfregistratie staat uit'});
+    const requested=req.body?.expectedCall;
+    if(typeof requested!=='string'||temporaryPoliceCall(requested)!==requested||
+       Object.keys(req.body||{}).some(k=>k!=='expectedCall'))
+      return res.status(400).json({error:'Bevestig het voorgestelde nummer'});
+    try{
+      const ctx=await temporaryContext(req);
+      if(!ctx.available||ctx.person.call!==requested)
+       return res.status(409).json({error:'Nummer of identiteit intussen gewijzigd. Vernieuw het voorstel.'});
+      const result=await registerTemporaryIntake(db(),ctx.person,ctx.roster,
+       {self:{decoded:req.selfCallsign.decoded,guildId:process.env.DISCORD_GUILD_ID}});
+      onPersonnelChanged();
+      return res.status(result.created?201:200).json({...result,call:requested,permissionsChanged:false});
+    }catch(error){if(error?.status)return res.status(error.status).json({error:error.message});apiError(res,error)}
+  });
   app.get('/api/callsigns/self/status',ownDiscord,async(req,res)=>{
     const id=req.selfCallsign.id;
     try{
@@ -137,6 +180,9 @@ export function installCallsignSelfServiceRoutes(app,{getSnapshot}){
         const [request,proof,call]=await Promise.all([
           tx.get(reqRef),tx.get(proofRef),callRef?tx.get(callRef):Promise.resolve(null)
         ]);
+        const claims=data.temporaryCall?await Promise.all(callReservationRefs(db(),'politie',data.temporaryCall).map(ref=>tx.get(ref))):[];
+        if(claims.some(d=>d.exists&&d.get('discordId')!==id))
+          throw Object.assign(Error('Dit tijdelijke roepnummer is al in gebruik'),{status:409});
         if(request.exists)throw Object.assign(Error('Je hebt al een aanvraag of vast roepnummer'),{status:409});
         if(!recentVerifiedProof(proof.data(),id))
           throw Object.assign(Error('Eerst 5 dagen én 10 speeluren via de bot laten bevestigen'),{status:403});

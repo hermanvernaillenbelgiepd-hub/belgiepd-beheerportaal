@@ -44,6 +44,7 @@ const roleForSeries=person=>{
 
 export function policeRosterSeriesBadges(person,displayText){
   if(person?.dept!=='politie')return [];
+  if(/^(?:S[- ]?)?1\d{2}$/i.test(String(person.call||'').trim()))return [{label:'—',type:'neutral',title:'Geen reeks bij tijdelijk roepnummer'}];
   const raw=String(displayText??person.series??'').trim();
   const id=String(person.discordId||person.personId||'');
   const series=rosterSeriesNumber(person.series)||rosterSeriesNumber(raw);
