@@ -1,4 +1,4 @@
-import {getFirestore,FieldValue} from 'firebase-admin/firestore';
+import {getFirestore,FieldValue,FieldPath} from 'firebase-admin/firestore';
 import {brusselsEventDate} from './personnel-event-date.js';
 import {POLICE_RANK_CHOICES,policeRankByName,policeCallNumber,
   policeSubjectGradeOption,canChangePoliceGrade,allowedPoliceGradeChoices} from './personnel-rank-policy.js';
@@ -170,6 +170,7 @@ export function installPolicePromotionRoutes(app,{requireUser,getSnapshot,onPers
     const x=d.data(),matches=roster.data.filter(p=>p.dept==='politie'&&p.personId===x.discordId);
     if(matches.length!==1||!canChangePoliceGrade(req.bpd,matches[0]))continue;
     archive.push({id:d.id,discordId:x.discordId,name:matches[0].name,call:matches[0].call,
+     readAt:x.readBy?.[req.bpd.uid]?.toDate?.()?.toISOString?.()||null,
      status:x.status,originalRank:x.currentRank,proposedRank:x.proposedRank,approvedRank:x.approvedRank||null,approvedCall:x.approvedCall||null,
      proposedBy:x.proposedByName||'Bevoegd kader',details:String(x.details||'').slice(0,4000),eventDate:x.eventDate,
      decisionReason:x.decisionReason||'',decidedBy:x.decidedByName||x.decidedByDiscordId||'',decidedAt:x.decidedAt?.toDate?.()?.toISOString?.()||null,
@@ -177,6 +178,26 @@ export function installPolicePromotionRoutes(app,{requireUser,getSnapshot,onPers
    }
    archive.sort((a,b)=>String(b.decidedAt||'').localeCompare(String(a.decidedAt||'')));
    res.set('Cache-Control','private, no-store');return res.json({archive,limited:rows.size>500});
+  }catch(e){return respond(res,e)}
+ });
+ // Personal read receipts only: never change the proposal or dossier decision.
+ app.post('/api/police-promotions/read',requireUser,async(req,res)=>{
+  try{
+   const uid=req.bpd.uid,ids=req.body?.ids;
+   if(!uid)throw fail(403,'Geen toegang');
+   if(!Array.isArray(ids)||ids.length<1||ids.length>100||ids.some(id=>typeof id!=='string'||!validRef(id))||Object.keys(req.body).length!==1)throw fail(400,'Ongeldige leesbevestiging');
+   const roster=await getSnapshot({forceRefresh:true,includeArchived:true});
+   if(roster.stale)throw fail(503,'Personeelsbron niet actueel');
+   const refs=[...new Set(ids)].map(id=>proposals().doc(id));
+   await db().runTransaction(async tx=>{
+    const rows=await Promise.all(refs.map(ref=>tx.get(ref)));
+    for(const row of rows){
+     if(!row.exists||!['approved','rejected'].includes(row.get('status'))||!validId(row.get('discordId')))throw fail(409,'Alleen afgehandelde voorstellen kunnen uit het overzicht');
+     if(!canChangePoliceGrade(req.bpd,exactSubject(roster,row.get('discordId'))))throw fail(403,'Geen bevoegdheid');
+    }
+    for(let i=0;i<rows.length;i++)if(!rows[i].get('readBy')?.[uid])tx.update(refs[i],new FieldPath('readBy',uid),FieldValue.serverTimestamp());
+   });
+   return res.json({saved:true});
   }catch(e){return respond(res,e)}
  });
  app.post('/api/police-promotions/:id/supplement',requireUser,async(req,res)=>{
