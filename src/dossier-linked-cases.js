@@ -1,5 +1,5 @@
 // One authoritative personnel-case record; additional dossiers hold only a link.
-// A linked entry never creates a second observation score, sanction or weekreport.
+// A linked entry can carry its own explicit score, but never duplicates the source or weekreport.
 import {canReadPersonnelSubject} from './personnel-editor-policy.js';
 import {isRetired} from './dossier-retirement-policy.js';
 const ID=/^\d{15,22}$/;
@@ -15,6 +15,15 @@ export function verifiedColleagueLink(value,dept,primaryId,roster,actor,type){
    throw Error('Geen dossierbevoegdheid voor de gekoppelde collega');
  return matches[0];
 }
+export function validateLinkedObservationScore(value,colleague,type,actor){
+ if(value===undefined||value===null)return null;
+ if(type!=='observatie'||!colleague||colleague.personId===actor?.discordId||
+    typeof value!=='number'||!Number.isInteger(value)||value<0||value>10)
+  throw Error('Ongeldige afzonderlijke observatiescore voor de gekoppelde collega (0–10)');
+ return value;
+}
+const observationScore=value=>Number.isInteger(value)&&value>=0&&value<=10
+ ?value:typeof value==='string'&&/^(?:[0-9]|10)$/.test(value.trim())?Number(value.trim()):null;
 export function createColleagueLink(db,batch,{dept,primaryId,entryId,type,eventDate,colleague,at}){
  if(!colleague)return;
  batch.create(db.collection(LINKED_CASES_COLLECTION).doc(dept+'_'+colleague.personId)
@@ -45,6 +54,7 @@ export async function loadLinkedCaseEntries(db,actor,roster,dept,targetId,types)
    const origin=await ref.get(),record=origin.data();
    if(!origin.exists||!isVisibleLinkedRecord(record,source.personId,dept,targetId,link.type))
      return null;
+   const ownScore=Number.isInteger(record.linkedColleagueScore)?observationScore(record.linkedColleagueScore):null;
    return {
      id:'linked_'+origin.id,linked:true,type:record.type,
      dept,subjectDiscordId:targetId,
@@ -55,13 +65,12 @@ export async function loadLinkedCaseEntries(db,actor,roster,dept,targetId,types)
        String(source.name||'—')+'\n'+String(record.details||'').slice(0,6000),
      registeredBy:{name:String(record.registeredBy?.name||'Onbekend').slice(0,120),
        call:String(record.registeredBy?.call||'').slice(0,30)},
-     // Keep the original score visible without treating a reference as an
-     // independent scored observation in statistics or week reports.
+     // Only explicitly assigned scores count in the linked colleague's statistics.
      ...(record.type==='observatie'?{
-       score:null,
-       linkedScore:Number.isInteger(record.score)&&record.score>=0&&record.score<=10
-         ?record.score:typeof record.score==='string'&&/^(?:[0-9]|10)$/.test(record.score.trim())
-           ?Number(record.score.trim()):null
+       score:ownScore,
+       linkedOwnScore:ownScore!==null,
+       linkedScore:ownScore??observationScore(record.score),
+       testRecord:record.testRecord===true
      }:{}),
      createdAt:record.createdAt||null
    };
