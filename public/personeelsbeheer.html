@@ -3602,7 +3602,8 @@ function updateStaffMovementFields(){
  if(grades&&effective){
    const azls=selected?.dept==='ambulance';
    const azlsChoices=azls?(staffAzlsData?.choices||[]).filter(x=>x.movement===kind):[];
-   const options=azls?azlsChoices.map(x=>x.rank):effectivePoliceGradeChoices(selected,kind);
+   const options=effectivePoliceGradeChoices(selected,kind);
+   if(azls)options.push(...azlsChoices.map(x=>x.rank));
    const oldValue=gradeField.value.trim();
    const oldSelected=select.value;
    const current=currentPoliceGradeIndex(selected);
