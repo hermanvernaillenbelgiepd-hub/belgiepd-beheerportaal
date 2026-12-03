@@ -6,7 +6,7 @@ import {EDITABLE_STATUSES,LEGACY_PERSONNEL_STATUSES}
  from '../src/personnel-editor-policy.js';
 import {ACTIVITY_FOLLOWUP_LABELS,activityPingRegistration}
  from '../src/activity-followup-status-policy.js';
-import {projectLeaveReturnChecking}
+import {projectLeaveReturnChecking,projectActiveLeaveStatus}
  from '../src/personnel-return-status-projection.js';
 import {departureEvidence} from '../src/personnel-departure-evidence.js';
 import {validateManagementEntry,reportSections} from '../src/management-utils.js';
@@ -106,4 +106,24 @@ test('formulier toont ping en veilige archiefkeuze zonder automatische ontslagbe
  const check=spawnSync(process.execPath,['--check','--input-type=module'],
   {input:script,encoding:'utf8'});
  assert.equal(check.status,0,check.stderr);
+});
+
+test('Current approved manual or self-service leave appears in the personnel directory without persisting status',()=>{
+ const today='2026-11-19';
+ const people=[person,{...person,dept:'ambulance',status:'In opleiding'},
+  {...person,dept:'brandweer',status:'GESCHORST'},
+  {...person,dept:'depannage',lifecycleState:'archived'}];
+ const active={...leave(today),manual:true};
+ const rows=projectActiveLeaveStatus(people,[active],today);
+ assert.deepEqual(rows.map(x=>x.status),['Verlof','Verlof','GESCHORST','Actief']);
+ assert.equal(person.status,'Actief');
+ for(const row of [{...active,status:'pending'},{...active,status:'withdrawn'},
+  {...active,status:'rejected'},{...active,startDate:'2026-11-20',endDate:'2026-11-21'},
+  {...active,endDate:'2026-11-18'},{...active,historicalImport:true},
+  {...active,startDate:'2026-11-00'}])
+  assert.equal(projectActiveLeaveStatus([person],[row],today)[0].status,'Actief');
+ assert.equal(projectActiveLeaveStatus([{...person,status:'CHECKING'}],[active],today)[0].status,'Verlof');
+ const route=read('src/member-dashboard-routes.js');
+ assert.ok(route.includes('projectActiveLeaveStatus(snapshot.data,leaves.docs.map(d=>d.data()),today)'));
+ assert.ok(route.includes('publicPoliceRoster(directoryRowsForDiscordId(currentRoster,requestedId)'));
 });
