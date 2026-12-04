@@ -161,9 +161,11 @@ export async function registerTemporaryIntake(db,person,roster,{self=null,cadre=
   tx.create(record,{dept:'politie',discordId:id,name:person.name,call:person.call,
    rank:'Agent',status:'In opleiding',state:'linked',revision:0,entryRank:'Agent',
    exceptionalEntryRank:false,exceptionalEntryReason:null,createdAt:at,
-   createdByUid:uid,createdByDiscordId:actor.discordId});
+   createdByUid:uid,createdByDiscordId:actor.discordId,
+   ...(cadre?.intakeEligibility?{intakeEligibility:cadre.intakeEligibility}:{})});
   assignCallReservation(tx,db,reservation,'politie',person.call,id,{updatedAt:at});
   tx.create(event,{discordId:id,call:person.call,name:person.name,source,observedAt:person.observedAt,createdAt:at});
+  if(cadre?.intakeEligibility)tx.create(record.collection('audit').doc(),{action:'intake_eligibility_checked',...cadre.intakeEligibility,actorUid:uid,actorDiscordId:actor.discordId,at});
   tx.create(record.collection('audit').doc(),{action:'entry_rank',previousRank:null,newRank:'Agent',
    reason:person.reason,actorUid:uid,actorDiscordId:actor.discordId,at});
   tx.set(cases,{dept:'politie',discordId:id,name:person.name,call:person.call,rank:'Agent',

@@ -440,3 +440,38 @@ test('AZLS only accepts active structured passed results, including valid histor
  assert.ok(page.includes('staffAzlsTrainingRefresh'));
  assert.ok(page.includes("if(p.dept==='ambulance')await refreshStaffAzlsTraining(p)"));
 });
+
+import {fixedIntakeNeedsEligibility,normalizeIntakeEligibility,intakeEligibilityDecision,readIntakeEligibility,canOverrideIntakeEligibility} from '../src/personnel-intake-eligibility.js';
+test('Manual personnel intake checks fresh FiveM thresholds; only verified OK/KL may override fixed calls',async()=>{
+ const now=new Date('2026-12-04T12:00:00Z'),id=person.discordId;
+ const ok=normalizeIntakeEligibility({status:'verified_api',playTimeMinutes:600,firstConnectionAt:'2026-11-29T12:00:00Z'},now);
+ const low=normalizeIntakeEligibility({status:'verified_api',playTimeMinutes:599,firstConnectionAt:'2026-11-29T12:00:00Z'},now);
+ const recent=normalizeIntakeEligibility({status:'verified_api',playTimeMinutes:600,firstConnectionAt:'2026-11-29T12:01:00Z'},now);
+ const unknown=normalizeIntakeEligibility({status:'upstream_unavailable'},now);
+ assert.equal(ok.eligible,true);assert.equal(ok.elapsedDays,5);
+ assert.equal(low.eligible,false);assert.equal(recent.eligible,false);
+ assert.equal(unknown.eligible,null);assert.equal(unknown.playMinutes,null);
+ assert.equal(fixedIntakeNeedsEligibility('politie','S-200'),true);
+ assert.equal(fixedIntakeNeedsEligibility('politie','S-199'),false);
+ assert.equal(fixedIntakeNeedsEligibility('brandweer','200'),false);
+ const verified={...actor,uid:'discord:111111111111111111',discordId:'111111111111111111',discordPoliceRank:'officierenkader'};
+ const args={dept:'politie',call:'200',discordId:id,actor:verified,proof:ok};
+ assert.equal(canOverrideIntakeEligibility(verified,id),true);
+ assert.equal(intakeEligibilityDecision(args).allowed,true);
+ assert.equal(intakeEligibilityDecision({...args,proof:low}).status,409);
+ assert.equal(intakeEligibilityDecision({...args,proof:unknown}).status,503);
+ assert.equal(intakeEligibilityDecision({...args,call:'100',proof:low}).allowed,true);
+ assert.equal(intakeEligibilityDecision({...args,dept:'ambulance',proof:low}).allowed,true);
+ assert.equal(intakeEligibilityDecision({...args,discordId:null,proof:null}).audit,null);
+ const reason='Bevoegde afwijking met gemotiveerde beslissing.';
+ const override=intakeEligibilityDecision({...args,proof:low,overrideReason:reason});
+ assert.equal(override.allowed,true);assert.equal(override.audit.override,true);assert.equal(override.audit.overrideReason,reason);
+ assert.equal(intakeEligibilityDecision({...args,actor,proof:low,overrideReason:reason}).status,403);
+ assert.equal(intakeEligibilityDecision({...args,actor:{...verified,portalDeveloperReadOnly:true},proof:low,overrideReason:reason}).status,403);
+ assert.equal(intakeEligibilityDecision({...args,proof:low,overrideReason:'kort'}).status,400);
+ assert.equal(intakeEligibilityDecision({...args,call:'100',proof:low,overrideReason:reason}).status,403);
+ assert.equal(intakeEligibilityDecision({...args,proof:ok,overrideReason:reason}).audit.override,false);
+ assert.equal(intakeEligibilityDecision({...args,actor:{...verified,discordId:id,uid:'discord:'+id},proof:low,overrideReason:reason}).status,403);
+ assert.equal((await readIntakeEligibility(id,async()=>{throw Error('offline')},now)).eligible,null);
+ assert.equal(validateNewPersonnel({...person,eligibilityOverrideReason:reason}).eligibilityOverrideReason,reason);
+});

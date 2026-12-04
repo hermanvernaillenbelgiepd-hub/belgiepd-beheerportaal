@@ -977,6 +977,20 @@ Andere accounts worden via Gebruikersbeheer beoordeeld. Vernieuw zo nodig je Dis
 <div><label for="newId">Discord-ID (optioneel)</label>
 <input id="newId" pattern="[0-9]{15,22}" maxlength="22" placeholder="Leeg laten als het Discord-account nog ontbreekt">
 <small>Er wordt automatisch een interne personeelsreferentie aangemaakt. Discord kan later gekoppeld worden.</small></div>
+<div id="newEligibilityPanel" style="grid-column:1/-1;border:1px solid currentColor;border-radius:8px;padding:12px" hidden>
+ <strong>FiveM-toelatingsvoorwaarden</strong>
+ <p id="newEligibilityStatus" role="status" aria-live="polite"></p>
+ <div id="newEligibilityDetails" class="grid" hidden>
+  <div><small>Speeluren (minimum 10 uur)</small><p id="newEligibilityHours"></p></div>
+  <div><small>Serveranciënniteit (minimum 5 dagen)</small><p id="newEligibilityDays"></p></div>
+ </div>
+ <small id="newEligibilityRule"></small>
+ <button id="newEligibilityRetry" class="alt" type="button" style="margin:8px 0">Opnieuw controleren</button>
+ <div id="newEligibilityOverride" hidden>
+  <label style="display:flex;align-items:center;gap:8px"><input id="newEligibilityOverrideCheck" type="checkbox" style="width:auto"> Gemotiveerde uitzondering toestaan (OK/KL)</label>
+  <div id="newEligibilityOverrideReasonWrap" hidden><label for="newEligibilityOverrideReason">Afzonderlijke motivering (20–500 tekens)</label><textarea id="newEligibilityOverrideReason" minlength="20" maxlength="500" rows="2"></textarea></div>
+ </div>
+</div>
 <div><label for="newName">Naam</label><input id="newName" required minlength="2" maxlength="120" placeholder="Naam personeelslid"></div>
 <div id="newCallKindWrap" hidden><label for="newCallKind">Type politieroepnummer</label><select id="newCallKind"><option value="temporary">Tijdelijk (100–199)</option><option value="fixed">Vast (200–299)</option></select></div>
 <div><label for="newCall">Roepnummer</label>
@@ -6861,7 +6875,8 @@ function newFormData(){
     name:$('newName').value.trim(),call:$('newCall').value.trim(),
     rank:$('newRank').value,reason:$('newReason').value,
     exceptionalRank:exceptional&&$('newRankExceptionConfirm').checked,
-    exceptionReason:exceptional?$('newRankExceptionReason').value.trim():''};
+    exceptionReason:exceptional?$('newRankExceptionReason').value.trim():'',
+    ...(!$('newEligibilityOverride').hidden&&$('newEligibilityOverrideCheck').checked?{eligibilityOverrideReason:$('newEligibilityOverrideReason').value.trim()}: {})};
 }
 function updateNewDuplicateWarning(){
   const issue=newPersonnelConflicts(newFormData());
@@ -6879,8 +6894,69 @@ function refreshExceptionalRank(){
     $('newRankExceptionReason').value='';
   }
 }
+let newEligibilitySeq=0,newEligibilityTimer=null,newEligibilityState=null;
+function resetNewEligibilityOverride(){
+ $('newEligibilityOverrideCheck').checked=false;
+ $('newEligibilityOverrideReason').value='';
+ $('newEligibilityOverrideReasonWrap').hidden=true;
+ $('newEligibilityOverrideReason').required=false;
+ $('newEligibilityOverrideReason').disabled=true;
+}
+function updateNewEligibilityRule(){
+ const fixed=$('newDept').value==='politie'&&/^(?:S[- ]?)?[2-9]\d{2}$/i.test($('newCall').value.trim());
+ $('newEligibilityRule').textContent=fixed?'Verplicht voor vast politieroepnummer; bij opslaan opnieuw gecontroleerd.':
+  'Informatieve controle; tijdelijke politieroepnummers en andere hulpdiensten worden hierdoor niet geblokkeerd.';
+ const visible=fixed&&newEligibilityState?.canOverride===true&&newEligibilityState.eligible!==true;
+ $('newEligibilityOverride').hidden=!visible;
+ if(!visible)resetNewEligibilityOverride();
+}
+function renderNewEligibility(proof){
+ newEligibilityState=proof;
+ const status=$('newEligibilityStatus');
+ status.style.color=proof.eligible===true?'#2b9b52':proof.eligible===false?'#dc4545':'#e69b22';
+ status.textContent=proof.eligible===true?'VOLDAAN':proof.eligible===false?'NIET VOLDAAN':'NIET VERIFIEERBAAR';
+ $('newEligibilityDetails').hidden=false;
+ const mark=v=>v===true?'✓ ':v===false?'✗ ':'? ';
+ const minutes=proof.playMinutes;
+ $('newEligibilityHours').textContent=mark(proof.playHoursMet)+(Number.isSafeInteger(minutes)?Math.floor(minutes/60)+'u '+minutes%60+'min':'Onbekend');
+ const day=proof.firstConnectionAt?new Date(proof.firstConnectionAt).toLocaleDateString('nl-BE'):'';
+ $('newEligibilityDays').textContent=mark(proof.fiveDaysMet)+(Number.isSafeInteger(proof.elapsedDays)?proof.elapsedDays+' dagen · eerste verbinding '+day:'Onbekend');
+ updateNewEligibilityRule();
+}
+function scheduleNewEligibility(immediate=false){
+ clearTimeout(newEligibilityTimer);
+ const seq=++newEligibilitySeq,id=$('newId').value.trim(),dept=$('newDept').value;
+ newEligibilityState=null;resetNewEligibilityOverride();
+ $('newEligibilityOverride').hidden=true;
+ $('newEligibilityDetails').hidden=true;
+ $('newEligibilityPanel').hidden=!/^\d{15,22}$/.test(id)||!dept;
+ if($('newEligibilityPanel').hidden)return;
+ $('newEligibilityStatus').style.color='';
+ $('newEligibilityStatus').textContent='FiveM-gegevens controleren…';
+ updateNewEligibilityRule();
+ newEligibilityTimer=setTimeout(async()=>{
+  try{
+   const proof=await request('/api/personnel/intake-eligibility?'+new URLSearchParams({dept,discordId:id}));
+   if(seq!==newEligibilitySeq||$('newPanel').hidden||$('newId').value.trim()!==id||$('newDept').value!==dept)return;
+   renderNewEligibility(proof);
+  }catch(e){
+   if(seq!==newEligibilitySeq||$('newPanel').hidden)return;
+   renderNewEligibility({eligible:null,canOverride:false});
+   $('newEligibilityStatus').textContent='Niet verifieerbaar: '+e.message;
+  }
+ },immediate?0:450);
+}
+$('newEligibilityRetry').onclick=()=>scheduleNewEligibility(true);
+$('newEligibilityOverrideCheck').onchange=()=>{
+ const enabled=$('newEligibilityOverrideCheck').checked;
+ $('newEligibilityOverrideReasonWrap').hidden=!enabled;
+ $('newEligibilityOverrideReason').required=enabled;
+ $('newEligibilityOverrideReason').disabled=!enabled;
+ if(!enabled)$('newEligibilityOverrideReason').value='';
+};
 let newCallSuggestionSeq=0,newCallManuallyEdited=false,newCallAutoValue='';
 function updateNewStartStatus(){
+ updateNewEligibilityRule();
  const linked=/^\d{15,22}$/.test($('newId').value.trim());
  const fixed=$('newDept').value==='politie'&&
   /^(?:S[- ]?)?[2-8]\d\d$/i.test($('newCall').value.trim());
@@ -6895,9 +6971,11 @@ function setNewCallHint(message=''){
 async function proposeNewPersonnelCall(){
  const seq=++newCallSuggestionSeq,dept=$('newDept').value,rank=$('newRank').value,kind=$('newCallKind').value;
   $('newCallKindWrap').hidden=dept!=='politie'||rank!=='Agent';
+  updateNewEligibilityRule();
  if(!newCallManuallyEdited&&$('newCall').value.trim()===newCallAutoValue)
   $('newCall').value='';
  newCallAutoValue='';
+ updateNewEligibilityRule();
  if(dept!=='politie'||rank!=='Agent'){
   setNewCallHint('');
   updateNewDuplicateWarning();return;
@@ -6950,15 +7028,16 @@ $('newBtn').onclick=()=>{
   newCallManuallyEdited=false;newCallAutoValue='';++newCallSuggestionSeq;
   $('newDept').replaceChildren(...Object.keys(createRanks).map(key=>option(key,departments[key]||key)));
   refreshNewRanks();$('newPanel').hidden=false;
+  scheduleNewEligibility();
   personnelManagementRequested=true;updatePersonnelView();
   $('newPanel').scrollIntoView({behavior:'smooth',block:'start'});
 };
-$('newClose').onclick=()=>{++newCallSuggestionSeq;$('newPanel').hidden=true};
+$('newClose').onclick=()=>{++newCallSuggestionSeq;++newEligibilitySeq;clearTimeout(newEligibilityTimer);$('newPanel').hidden=true};
 $('newDept').onchange=()=>{
- newCallManuallyEdited=false;refreshNewRanks();
+ newCallManuallyEdited=false;refreshNewRanks();scheduleNewEligibility();
 };
 $('newRank').onchange=()=>{refreshExceptionalRank();newCallManuallyEdited=false;updateNewStartStatus();void proposeNewPersonnelCall()};
-$('newId').oninput=()=>{updateNewDuplicateWarning();updateNewStartStatus()};
+$('newId').oninput=()=>{updateNewDuplicateWarning();updateNewStartStatus();scheduleNewEligibility()};
 $('newCall').oninput=()=>{
  newCallManuallyEdited=true;newCallAutoValue='';++newCallSuggestionSeq;
  setNewCallHint('');
@@ -6985,7 +7064,7 @@ $('newForm').onsubmit=async event=>{
       throw Error('Een hogere politie-instaprang vereist een expliciete bevestiging en afzonderlijke motivering van minstens 30 tekens.');
     if(!confirm('Een '+(testMode?'fictief ':'')+'personeelslid toevoegen'+(!person.discordId?' zonder Discord-koppeling':' met de opgegeven Discord-ID')+'? Dit kent geen portaalrechten toe.'))return;
     const result=await request('/api/personnel/new',{method:'POST',body:person});
-    $('newPanel').hidden=true;$('newForm').reset();
+    ++newEligibilitySeq;clearTimeout(newEligibilityTimer);$('newPanel').hidden=true;$('newForm').reset();
     $('dept').value='all';$('search').value='';
     await load();
     notice(result.pending

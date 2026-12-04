@@ -1,4 +1,5 @@
 import {getFirestore,FieldValue} from 'firebase-admin/firestore';
+import {readIntakeEligibility,intakeEligibilityDecision,canOverrideIntakeEligibility} from './personnel-intake-eligibility.js';
 import {discordBotToken} from './discord-bot-refresh.js';
 import {brusselsEventDate} from './personnel-event-date.js';
 import {getBelgiumPdDisplayRoles} from './bpd-discord-users-display.js';
@@ -191,6 +192,16 @@ export function installPersonnelEditorRoutes(app,{requireUser,requireDossierUser
         'Voorstel volgens BelgiumPD-volgorde; bij opslaan opnieuw gecontroleerd'});
     }catch(e){return safeResponse(res,e)}
   });
+  // Private, service-scoped precheck. No applicant data or authorization changes.
+  app.get('/api/personnel/intake-eligibility',requireDossierUser,async(req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    const dept=String(req.query.dept||''),id=String(req.query.discordId||'');
+    if(!personnelCreationEnabled(process.env)||!canCreatePersonnel(req.bpd,dept)||req.bpd.portalDeveloperReadOnly===true)
+      return error(res,403,'Geen aanmaakbevoegdheid voor deze hulpdienst');
+    if(!validPersonnelKey(dept,id))return error(res,400,'Ongeldige Discord-ID');
+    const proof=await readIntakeEligibility(id);
+    return res.json({...proof,canOverride:dept==='politie'&&canOverrideIntakeEligibility(req.bpd,id)});
+  });
   // Authorised intake: separate production enablement; source Sheets stay read-only.
   // Creating a personnel row never creates Firebase users, Discord roles or portal access.
   app.post('/api/personnel/new',requireDossierUser,async(req,res)=>{
@@ -230,8 +241,11 @@ export function installPersonnelEditorRoutes(app,{requireUser,requireDossierUser
       const numeric=proposed.dept==='politie'?policeCallNumber(proposed.call):null;
       if(numeric!==null&&occupiedPoliceCalls({records:activeRoster}).has(numeric))
        return error(res,409,'Roepnummer '+numeric+' is reeds toegekend in Politie');
-      const store=getFirestore();
       const pending=!proposed.discordId;
+      const proof=pending?null:await readIntakeEligibility(proposed.discordId);
+      const eligibility=intakeEligibilityDecision({...proposed,actor:req.bpd,proof,overrideReason:proposed.eligibilityOverrideReason});
+      if(!eligibility.allowed)return error(res,eligibility.status,eligibility.message);
+      const store=getFirestore();
       // Linked temporary intake shares the same atomic dossier/reservation and
       // audit path as Discord self-registration. No extra rights are granted.
       if(tempNumber&&!pending){
@@ -241,7 +255,7 @@ export function installPersonnelEditorRoutes(app,{requireUser,requireDossierUser
        try{
         const result=await registerTemporaryIntake(store,{...proposed,call:tempNumber,
          eventId:'cadre-'+proposed.discordId,observedAt:new Date().toISOString()},snap.data,
-         {cadre:{uid:req.bpd.uid,discordId:req.bpd.discordId,name:registrar?.name,call:registrar?.call}});
+         {cadre:{uid:req.bpd.uid,discordId:req.bpd.discordId,name:registrar?.name,call:registrar?.call,intakeEligibility:eligibility.audit}});
         if(!result.created)return error(res,409,'Dit personeelsdossier bestaat al');
         return res.status(201).json({created:true,pending:false,series:null,internalId:null,discordId:proposed.discordId,dept:proposed.dept});
        }catch(e){if(e.status)return error(res,e.status,e.message);throw e}
@@ -288,6 +302,7 @@ export function installPersonnelEditorRoutes(app,{requireUser,requireDossierUser
           entryRank:proposed.rank,
           exceptionalEntryRank:proposed.exceptionalRank,
           exceptionalEntryReason:proposed.exceptionReason,
+          ...(eligibility.audit?{intakeEligibility:eligibility.audit}:{}),
           createdAt:FieldValue.serverTimestamp()};
         tx.create(ref,doc);
         if(autoSpecialRef){
@@ -320,6 +335,7 @@ export function installPersonnelEditorRoutes(app,{requireUser,requireDossierUser
         assignCallReservation(tx,store,reservation,proposed.dept,
           proposed.call,proposed.discordId,
           {internalId:pending?ref.id:null,updatedAt:FieldValue.serverTimestamp()});
+        if(eligibility.audit)tx.create(ref.collection('audit').doc(),{action:'intake_eligibility_checked',...eligibility.audit,actorUid:req.bpd.uid,actorDiscordId:req.bpd.discordId||null,at:FieldValue.serverTimestamp()});
         tx.create(ref.collection('audit').doc(),{action:'create',
           next:{name:proposed.name,call:proposed.call,rank:proposed.rank,
             status:startStatus},revision:0,reason:proposed.reason,
@@ -497,6 +513,11 @@ export function installPersonnelEditorRoutes(app,{requireUser,requireDossierUser
       if(!enrollment.allowed)return error(res,409,enrollment.reason);
       if(snap.data.some(p=>p.dept===record.dept&&p.personId===discordId))
         return error(res,409,'Deze Discord-ID heeft al een personeelsfiche in deze hulpdienst');
+      // A concept created without an ID cannot bypass fixed-call eligibility later.
+      const proof=await readIntakeEligibility(discordId);
+      const eligibility=intakeEligibilityDecision({dept:record.dept,call:record.call,discordId,actor:req.bpd,proof,
+        overrideReason:req.body?.eligibilityOverrideReason});
+      if(!eligibility.allowed)return error(res,eligibility.status,eligibility.message);
       const created=store.collection(CREATED_PERSONNEL_COLLECTION).doc(record.dept+'_'+discordId);
       const claim=store.collection('bpd_personnel_call_claims')
         .doc(personnelCallClaimId(record.dept,record.call));
@@ -510,6 +531,7 @@ export function installPersonnelEditorRoutes(app,{requireUser,requireDossierUser
         ]);
         const oldSpecial=linkedSpecialRef?await tx.get(linkedSpecialRef):null;
         if(!current.exists||existing.exists||
+           current.data()?.dept!==record.dept||current.data()?.call!==record.call||current.data()?.linkRequest?.discordId!==discordId||
            !mayApproveLink(req.bpd,current.data(),member,process.env.DISCORD_GUILD_ID))
           throw userError(409,'De koppelaanvraag is gewijzigd of deze medewerker bestaat al');
         if(!reserved.exists||reserved.get('internalId')!==pending.id||
@@ -530,7 +552,7 @@ export function installPersonnelEditorRoutes(app,{requireUser,requireDossierUser
           exceptionalEntryRank:d.exceptionalEntryRank===true,
           exceptionalEntryReason:d.exceptionalEntryReason||null,
           revision:0,state:'linked',createdAt:d.createdAt,
-          linkedAt:FieldValue.serverTimestamp(),linkedByUid:req.bpd.uid});
+          linkedAt:FieldValue.serverTimestamp(),linkedByUid:req.bpd.uid,intakeEligibility:eligibility.audit});
         if(linkedSpecialRef){
          const previous=oldSpecial?.data()||{};
          const values={...(previous.values||{})};
@@ -576,6 +598,7 @@ export function installPersonnelEditorRoutes(app,{requireUser,requireDossierUser
           actorUid:d.createdByUid||null,actorDiscordId:d.createdByDiscordId||null,
           at:FieldValue.serverTimestamp()
         });
+        tx.create(created.collection('audit').doc(),{action:'intake_eligibility_checked',...eligibility.audit,actorUid:req.bpd.uid,actorDiscordId:req.bpd.discordId||null,at:FieldValue.serverTimestamp()});
         tx.create(created.collection('audit').doc(),{
           action:'link_discord',previous:{discordId:null},next:{discordId},
           actorUid:req.bpd.uid,actorDiscordId:req.bpd.discordId||null,

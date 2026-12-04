@@ -91,7 +91,7 @@ export function canCreatePersonnel(actor,dept){
 }
 export function validateNewPersonnel(body){
   if(!body||typeof body!=='object'||Array.isArray(body))throw Error('Ongeldige personeelsfiche');
-  if(Object.keys(body).some(k=>!['dept','discordId','name','call','rank','reason','exceptionalRank','exceptionReason'].includes(k)))
+  if(Object.keys(body).some(k=>!['dept','discordId','name','call','rank','reason','exceptionalRank','exceptionReason','eligibilityOverrideReason'].includes(k)))
     throw Error('Onbekend of niet-toegelaten veld');
   const dept=String(body.dept||''),discordId=String(body.discordId||'');
   // No placeholder Discord ID: an unlinked person receives an internal Firestore ID.
@@ -118,7 +118,8 @@ export function validateNewPersonnel(body){
   }else if(requestedException||exceptionReason)
     throw Error('Een uitzonderlijke instaprang is alleen voor politie boven Agent mogelijk');
   return {dept,discordId:discordId||null,name,call,rank,reason:safe(body.reason,10,500,'Motivering'),
-    exceptionalRank:exceptional,exceptionReason:exceptional?exceptionReason:null};
+    exceptionalRank:exceptional,exceptionReason:exceptional?exceptionReason:null,
+    ...(Object.hasOwn(body,'eligibilityOverrideReason')?{eligibilityOverrideReason:body.eligibilityOverrideReason}:{})};
 }
 export function asCreatedPersonnel(d){
   if(!d||!validPersonnelKey(d.dept,d.discordId)||
