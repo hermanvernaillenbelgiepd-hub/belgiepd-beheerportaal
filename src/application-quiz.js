@@ -1,3 +1,5 @@
+import {randomInt} from 'node:crypto';
+import {specialtyQuestions,applicationScenarioPrompts,applicationScenarioCriteria} from './application-specialty-questions.js';
 // Server-owned question bank. Correct answers and scores NEVER reach candidate APIs.
 // Scores are advisory for human reviewers; no automatic quiz pass/fail.
 const common=[
@@ -74,24 +76,158 @@ const specific={
  'Ik negeer de feedback altijd.','Ik verlaat onmiddellijk de dienst.','Ik maak de opmerking openbaar zonder context.','Ik luister en bespreek welke verbetering zinvol is.'],'D']
  ]
 };
+// MOTARD pilot: four general questions and four distinct specialty questions.
+// Stable new IDs/version preserve the meaning of older stored police answers.
+const motard=[
+ ['m5','Voor je een dienstmotor in gebruik neemt, wat controleer je eerst?',[
+  'Alleen of de motor voldoende brandstof heeft.',
+  'Of het voertuig er netjes uitziet.',
+  'Of de motor technisch in orde is en je beschermingsuitrusting geschikt is.',
+  'Niets, de vorige bestuurder heeft de controles gedaan.'],'C'],
+ ['m6','Tijdens een MOTARD-opdracht verslechteren het wegdek en de zichtbaarheid. Wat doe je?',[
+  'Ik behoud dezelfde snelheid om vertraging te vermijden.',
+  'Ik pas mijn rijgedrag aan de omstandigheden aan en meld indien nodig de gewijzigde situatie.',
+  'Ik volg de andere motorrijder ongeacht de omstandigheden.',
+  'Ik gebruik de motor alleen nog met één hand.'],'B'],
+ ['m7','Je bent MOTARD-stagiair en krijgt een opdracht waarvoor je nog niet opgeleid bent. Wat doe je?',[
+  'Ik meld mijn opleidingsstatus en vraag begeleiding aan een bevoegde collega.',
+  'Ik voer de opdracht zelfstandig uit.',
+  'Ik zeg dat ik de opleiding al gevolgd heb.',
+  'Ik vraag een onbevoegde collega om toestemming.'],'A'],
+ ['m8','Na een MOTARD-opdracht merk je een defect aan de dienstmotor. Wat is de correcte aanpak?',[
+  'Ik zet de motor terug zonder iets te melden.',
+  'Ik laat de volgende collega het probleem ontdekken.',
+  'Ik verberg het defect zodat de motor beschikbaar blijft.',
+  'Ik meld het defect en gebruik de motor niet verder zolang veilig gebruik niet bevestigd is.'],'D']
+];
 const DEPTS=new Set(Object.keys(specific));
 const LABELS=['A','B','C','D'];
+// New question IDs are immutable; the historical v1 banks stay unchanged.
+const extraCommon=[
+ ['g9','Een afspraak blijkt tijdens een RP-scène niet haalbaar. Hoe reageer je?',['Ik pas ze stilzwijgend aan.','Ik bespreek een haalbaar alternatief met betrokkenen.','Ik geef de schuld aan de andere spelers.','Ik stop zonder uitleg.'],'B'],
+ ['g10','Een nieuw lid vraagt uitleg over een regel die je zelf niet zeker kent. Wat doe je?',['Ik verzin een antwoord.','Ik zeg dat regels niet belangrijk zijn.','Ik raadpleeg de geldende afspraken of een bevoegde collega.','Ik geef mijn eigen voorkeur als regel door.'],'C'],
+ ['g11','Een collega maakt tijdens een oefening een kleine fout. Hoe geef je feedback?',['Rustig, concreet en met een verbeterpunt.','Publiek met verwijten.','Ik negeer elke fout.','Ik neem alle taken voortaan over.'],'A'],
+ ['g12','Je moet een lopende taak overdragen. Wat vermeld je?',['Alleen mijn naam.','Alleen afgeronde acties.','Een gok over het vervolg.','De stand van zaken, open acties en verantwoordelijken.'],'D']
+];
+const extraPrompts={
+ politie:[
+ ['Een RP-melding is afgesloten maar een betrokkene vraagt verduidelijking.','Ik verwijs naar de bevoegde opvolging en deel alleen gepaste informatie.'],
+ ['Je merkt dat je verslag een onbevestigde aanname bevat.','Ik onderscheid de aanname van de bevestigde feiten.']],
+ brandweer:[
+ ['Bij een fictieve oefening ontbreekt een afgesproken materiaalcontrole.','Ik meld dit aan de bevelvoerder en wacht op een veilige afspraak.'],
+ ['Een andere hulpdienst vraagt een update over de oefening.','Ik geef een beknopte update via het afgesproken aanspreekpunt.']],
+ ambulance:[
+ ['Een teamlid geeft een onvolledige overdracht in FiveM.','Ik vraag de ontbrekende relevante informatie en bevestig de overdracht.'],
+ ['Je krijgt feedback over communicatie met een fictieve patiënt.','Ik luister en bespreek een concrete verbetering met de begeleider.']],
+ depannage:[
+ ['Een nieuwe melding komt binnen terwijl je nog een RP-berging opvolgt.','Ik bevestig mijn status en stem de prioriteit af met de leiding.'],
+ ['Een speler betwist de afspraken rond zijn voertuig.','Ik blijf rustig en verwijs naar de afgesproken procedure.']],
+ burger:[
+ ['Je organiseert een scène waaraan meerdere spelers kunnen deelnemen.','Ik geef deelnemers duidelijke rollen en ruimte voor eigen keuzes.'],
+ ['Een burgerscène verloopt anders dan verwacht.','Ik pas het verhaal aan zonder anderen een uitkomst op te leggen.']],
+ politie_motard:[
+ ['Een collega merkt tijdens de motoropleiding een onduidelijke opdracht op.','Ik vraag de instructeur om verduidelijking voor we doorgaan.'],
+ ['Na een fictieve motoroefening vraagt de instructeur een zelfevaluatie.','Ik beschrijf mijn leerpunten en concrete verbeterafspraken.']],
+ politie_k9:[
+ ['Je K9-instructeur geeft aan dat een fictieve oefening moet worden onderbroken.','Ik bevestig de stop en wacht op afgesproken hervatting.'],
+ ['Een collega wil weten wat je K9-opleiding al omvat.','Ik geef mijn werkelijke opleidingsstatus en bevoegdheidsgrenzen aan.']],
+ politie_rago:[
+ ['Je krijgt een RP-waarneming zonder duidelijke bron.','Ik vermeld de onzekerheid en vraag bevestiging.'],
+ ['Een collega vraagt een samenvatting van meerdere meldingen.','Ik onderscheid bevestigde informatie van openstaande vragen.']],
+ politie_dispatch:[
+ ['Een fictieve melding wijzigt terwijl een ploeg onderweg is.','Ik geef de bevestigde wijziging door en vraag ontvangstbevestiging.'],
+ ['Bij een dienstwissel staat nog een oproep open.','Ik draag de oproep, prioriteit en laatste bevestigde status over.']],
+ politie_ae:[
+ ['Tijdens een fictieve oefening geeft de begeleider een gewijzigde rolverdeling door.','Ik bevestig mijn rol en vraag verduidelijking indien nodig.'],
+ ['Een deelnemer vraagt om een RP-oefening te stoppen.','Ik respecteer het stopverzoek en stem de verdere afspraken af.']],
+ politie_lrd:[
+ ['Je ontvangt twee verschillende versies van een fictieve verklaring.','Ik noteer beide versies afzonderlijk met hun bron.'],
+ ['Een collega vraagt om een dossier buiten zijn bevoegdheid.','Ik verwijs naar de bevoegde verantwoordelijke zonder informatie te delen.']],
+ politie_radio_bm:[
+ ['Een nieuwe collega begrijpt een radiobericht niet.','Ik herhaal de relevante informatie rustig en laat ze bevestigen.'],
+ ['Tijdens druk radioverkeer heb je een niet-dringende update.','Ik wacht op een geschikt moment en formuleer de update beknopt.']],
+ politie_signalisatie:[
+ ['Twee hulpdiensten maken verschillende RP-afspraken over een werkzone.','Ik stem de communicatie af met de bevoegde coördinator.'],
+ ['Je draagt je fictieve signalisatiepost over.','Ik vermeld de geldende afspraken en nog openstaande aandachtspunten.']],
+ politie_to:[
+ ['Een ploeg vraagt steun bij een taak buiten jouw bevoegdheid.','Ik verduidelijk mijn grenzen en betrek de bevoegde leiding.'],
+ ['Na een RP-ondersteuningsopdracht vraagt de ploeg om feedback.','Ik bespreek concrete observaties en gezamenlijk afgesproken verbeterpunten.']]
+};
+function additionalSpecialty(department,track){
+ const key=extraPrompts[track]?track:department;
+ return (extraPrompts[key]||[]).map(([prompt,correct],i)=>{
+  const options=['Ik kies zonder overleg een eigen oplossing.','Ik wacht af zonder iets te melden.','Ik geef de taak door zonder enige toelichting.'];
+  const position=(key.length+i)%4;options.splice(position,0,correct);
+  return ['extra-'+key+'-'+(i+1),prompt+' Wat doe je?',options,LABELS[position]];
+ });
+}
+function shuffled(rows){
+ const copy=[...rows];
+ for(let i=copy.length-1;i>0;i--){const j=randomInt(i+1);[copy[i],copy[j]]=[copy[j],copy[i]]}
+ return copy;
+}
 const err=message=>Object.assign(Error(message),{status:400});
-function bank(department){
+function trackQuestions(department,track){
+ if(department==='burger')return specialtyQuestions.burger;
+ if(department!=='politie'||track==='burger')return null;
+ return track==='politie_motard'?motard:
+  Object.hasOwn(specialtyQuestions,track)?specialtyQuestions[track]:null;
+}
+function versionFor(department,track){
+ if(!trackQuestions(department,track))return '2026-11-v1';
+ const category=department==='burger'?'burger':track.replace(/^politie_/,'');
+ return '2026-12-'+category+'-v1';
+}
+function bank(department,track,legacy=false){
  if(!DEPTS.has(department))throw err('Onbekende sollicitatiedienst');
- return [...common,...specific[department]];
+ return [...common,...(!legacy&&trackQuestions(department,track)||specific[department])];
 }
-export function publicApplicationQuestions(department){
- return {department,version:'2026-11-v1',
-  questions:bank(department).map(([id,prompt,options])=>({
-   id,prompt,options:options.map((label,i)=>({value:LABELS[i],label}))
-  }))};
+const publicQuestions=rows=>rows.map(([id,prompt,options])=>({
+ id,prompt,options:options.map((label,i)=>({value:LABELS[i],label}))
+}));
+const variedVersion=(department,track)=>versionFor(department,track).replace(/-v1$/,'-v2');
+function pools(department,track){
+ const original=bank(department,track);
+ return [[...original.slice(0,4),...extraCommon],[...original.slice(4),...additionalSpecialty(department,track)]];
 }
-export function evaluateApplicationAnswers(department,answers){
- const questions=bank(department);
- if(!answers||typeof answers!=='object'||Array.isArray(answers)||
-   Object.keys(answers).length!==questions.length)
+function selectedRows(department,track,answers){
+ const groups=pools(department,track);
+ const chosen=groups.map(group=>group.filter(([id])=>Object.hasOwn(answers,id)));
+ if(chosen.some(group=>group.length!==4)||Object.keys(answers).length!==8)
+  throw err('Beantwoord vier algemene en vier categorievragen');
+ return chosen.flat();
+}
+export function publicApplicationQuestions(department,track,randomized=false){
+ const rows=randomized?pools(department,track).flatMap(group=>shuffled(group).slice(0,4)):bank(department,track);
+ const questions=publicQuestions(rows);
+ if(randomized)for(const q of questions)q.options=shuffled(q.options);
+ const key=track||department,prompts=applicationScenarioPrompts[key]||[];
+ const index=prompts.length&&randomized?randomInt(prompts.length):0;
+ return {department,version:randomized?variedVersion(department,track):versionFor(department,track),
+  questions,
+  scenario:prompts[index]||null,
+  ...(randomized&&prompts.length?{scenarioId:key+'-v1-'+(index+1)}:{})};
+}
+export function scenarioReviewCriteria(department,track,scenario){
+ if(!scenario?.prompt)return [];
+ const key=track||department;
+ return applicationScenarioPrompts[key]?.includes(scenario.prompt)?[...(applicationScenarioCriteria[key]||[])]:[];
+}
+export function applicationReviewChoices(department,track,quiz){
+ if(!DEPTS.has(department)||!quiz?.answers)return null;
+ const rows=quiz.version==='2026-11-v1'?bank(department,undefined,true):
+  quiz.version===versionFor(department,track)?bank(department,track):
+  quiz.version===variedVersion(department,track)?(()=>{try{return selectedRows(department,track,quiz.answers)}catch{return null}})():null;
+ return rows?publicQuestions(rows).map(q=>({
+  question:q.prompt,answer:q.options.find(x=>x.value===quiz.answers[q.id])?.label||'—'
+ })):null;
+}
+export function evaluateApplicationAnswers(department,answers,track){
+ if(!answers||typeof answers!=='object'||Array.isArray(answers)||Object.keys(answers).length!==8)
   throw err('Beantwoord alle acht quizvragen');
+ const original=bank(department,track);
+ const legacy=original.every(([id])=>Object.hasOwn(answers,id));
+ const questions=legacy?original:selectedRows(department,track,answers);
  const cleaned={};let correctCount=0;
  for(const [id,,options,correct] of questions){
   const value=answers[id];
@@ -100,7 +236,7 @@ export function evaluateApplicationAnswers(department,answers){
   cleaned[id]=value;
   if(value===correct)correctCount++;
  }
- return {version:'2026-11-v1',total:questions.length,correctCount,answers:cleaned};
+ return {version:legacy?versionFor(department,track):variedVersion(department,track),total:questions.length,correctCount,answers:cleaned};
 }
 const validText=(value,min,max,label)=>{
  if(typeof value!=='string'||value.trim().length<min||value.trim().length>max||
@@ -112,7 +248,7 @@ export function countIntroductionSentences(input){
  return input.trim().split(/(?<=[.!?])\s+|\n+/u)
   .filter(part=>part.trim().split(/\s+/).filter(Boolean).length>=3).length;
 }
-export function cleanInteractiveApplication(body,department){
+export function cleanInteractiveApplication(body,department,track){
  if(body?.trainingWilling!==true&&body?.trainingWilling!==false)
   throw err('Kies JA of NEE bij de verplichte opleidingsbereidheid');
  const level=body?.trainingWilling===false&&!body.experienceLevel?'not_provided':body?.experienceLevel;
@@ -121,8 +257,18 @@ export function cleanInteractiveApplication(body,department){
  // A candidate who explicitly refuses mandatory training should not need
  // to complete an irrelevant knowledge test before the refusal is logged.
  const quiz=body.trainingWilling===false?null:
-  evaluateApplicationAnswers(department,body.quizAnswers);
+  evaluateApplicationAnswers(department,body.quizAnswers,track);
  const full=body.trainingWilling===true;
+ const key=track||department,prompts=applicationScenarioPrompts[key]||[];
+ const provided=body.scenarioId;
+ let index=0;
+ if(full&&provided!==undefined&&provided!==null){
+  index=prompts.findIndex((_,i)=>provided===key+'-v1-'+(i+1));
+  if(index<0)throw err('Ongeldige scenarioreferentie voor deze categorie');
+ }
+ const prompt=full?prompts[index]:null;
+ const scenario=prompt?{prompt,answer:validText(body?.scenarioAnswer,30,2000,'Scenarioantwoord'),
+  ...(provided?{id:provided}: {})}:null;
  const age=full?body.applicantAge:null;
  if(full&&(!Number.isSafeInteger(age)||age<1||age>120))
   throw err('Vul je leeftijd in als geheel getal tussen 1 en 120');
@@ -142,7 +288,7 @@ export function cleanInteractiveApplication(body,department){
   experienceDetails:validText(body?.experienceDetails||'',0,1500,'Ervaring'),
   expectations:validText(body?.expectations||'',0,1200,'Verwachtingen'),
   strengths:validText(body?.strengths||'',0,1200,'Sterke punten'),
-  quiz
+  quiz,scenario
  };
 }
 export const TRAINING_REFUSAL_REASON='Automatisch geweigerd: kandidaat heeft NEE geantwoord op de verplichte opleidingsbereidheid. Een opleiding volgen is een toelatingsvoorwaarde.';

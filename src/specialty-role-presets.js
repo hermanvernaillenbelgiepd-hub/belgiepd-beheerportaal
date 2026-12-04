@@ -23,6 +23,23 @@ export const POLICE_ROLE_PATCH_PRESETS=Object.freeze([
  roleId,label,level,value,assetKey:''
 })));
 export const policeRolePatchPresets=()=>POLICE_ROLE_PATCH_PRESETS.map(x=>({...x}));
+
+ // Explicit stage/qualification mappings. Keep multi-phase AE, role-only LRD,
+ // TO label aliases and already automatic Radio BM/Signalisatie separate.
+export const POLICE_APPLICATION_STAGE_MAPPINGS=Object.freeze({
+ politie_motard:Object.freeze({department:'politie',label:'Motor',course:'MOTARD'}),
+ politie_k9:Object.freeze({department:'politie',label:'K9',course:'K-9'}),
+ politie_rago:Object.freeze({department:'politie',label:'RAGO',course:'RAGO'}),
+ politie_dispatch:Object.freeze({department:'politie',label:'Dispatch',course:'DISPATCH'})
+});
+export function policeApplicationTrackForLabel(label){
+ return Object.keys(POLICE_APPLICATION_STAGE_MAPPINGS).find(id=>POLICE_APPLICATION_STAGE_MAPPINGS[id].label===label)||null;
+}
+export function policeApplicationRoles(trackId){
+ const label=POLICE_APPLICATION_STAGE_MAPPINGS[trackId]?.label;
+ return label?POLICE_ROLE_PATCH_PRESETS.filter(x=>x.label===label):[];
+}
+
 // Upgrades an old manually saved mapping once, while leaving its entries intact.
 // After saving presetVersion=1, deleted/changed presets are NOT reinserted.
 export const POLICE_PATCH_PRESET_VERSION=1;

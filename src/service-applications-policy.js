@@ -25,7 +25,7 @@ export function cleanServiceApplication(body){
    Object.keys(body).some(k=>!['department','motivation','track','applicantName',
     'trainingWilling','experienceLevel','experienceDetails','expectations',
     'strengths','quizAnswers','applicantAge','introduction','followsYoungerLeader',
-    'respectsHierarchy'].includes(k)))
+    'respectsHierarchy','scenarioAnswer','scenarioId','formTimer','declaredAiUse'].includes(k)))
   throw error('Onbekende velden in sollicitatie');
  const track=trackForApplication(body.department,body.track);
  if(!track)throw error('Kies een bestaande sollicitatie binnen de juiste hulpdienst');
@@ -146,6 +146,7 @@ export function publicServiceApplication(record){
  return {department:record.department,track:record.track||record.department,
    discordId:record.discordId,
   status:record.status,revision:record.revision,createdAt:record.createdAt||null,
+  ...(record.stageIntegrated===true?{stageIntegrated:true}:{}),
   updatedAt:record.updatedAt||null,motivation:record.motivation||'',
   decisionReason:record.decisionReason||null,decidedBy:record.decidedBy||null,
   interviewAt:record.interviewAt||null,interviewChannel:record.interviewChannel||null};

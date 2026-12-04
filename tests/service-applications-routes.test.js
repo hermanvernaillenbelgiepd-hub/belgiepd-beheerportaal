@@ -66,11 +66,12 @@ async function withServer(options,run){
   // Existing submission-flow tests supply valid interactive answers by default.
   // Explicit trainingWilling values (including null) pass through unchanged.
   if(path==='submit'&&body?.department&&body.trainingWilling===undefined){
-   const questions=publicApplicationQuestions(body.department).questions;
+   const questions=publicApplicationQuestions(body.department,body.track).questions;
    body={applicantName:'Test Kandidaat',applicantAge:25,
     introduction:'Ik woon in België. Ik werk graag samen. Ik luister naar anderen. Ik wil nieuwe dingen leren. Ik neem verantwoordelijkheid.',
     followsYoungerLeader:true,respectsHierarchy:true,experienceLevel:'none',
     experienceDetails:'',expectations:'',strengths:'',trainingWilling:true,
+    scenarioAnswer:'Ik verduidelijk eerst de afspraken met de ploeg en leg ze uit aan de betrokken speler.',
     quizAnswers:Object.fromEntries(questions.map(q=>[q.id,q.options[0].value])),...body};
   }
   const response=await fetch(base+path,{method,headers:{Authorization:'Bearer '+token,
@@ -503,5 +504,95 @@ test('MOTARD instructor reviews only own specialization; role removal revokes ac
   r=await api('review?dept=politie');
   assert.equal(r.status,403);
   assert.equal(db.docs.get('bpd_service_applications/politie_k9_'+id).status,'submitted');
+ });
+});
+
+test('TESTMODUS is independent of real openings, restricted to verified police OK/KL and never persists',async()=>{
+ const db=mockDb();let reviewer={uid:'discord:'+officer,discordId:officer,role:'officierenkader',
+  departments:['politie'],departmentRoles:{politie:'officierenkader'},discordPoliceRank:'officierenkader'};
+ const opt=options({active:false,db,getActor:()=>reviewer});
+ // Any accidental database access must break the simulation test.
+ opt.dbFactory=()=>{throw Error('Sandbox must not access application storage')};
+ opt.getSnapshot=async()=>{throw Error('Sandbox must not use a personnel roster')};
+ const valid=reviewer;
+ await withServer(opt,async api=>{
+  let r=await api('test-mode');
+  assert.equal(r.status,200);assert.equal(r.data.simulation,true);
+  assert.equal(r.data.scenarios.length,11);
+  const simulate=(scenario,history=[])=>api('test-mode','POST',{scenario,history});
+  const step=action=>({action,reason:'Fictieve testbeslissing voor dit scenario.'});
+  for(const scenario of ['low_hours','low_days','unverified','closed','duplicate']){
+   r=await simulate(scenario);assert.equal(r.status,200);assert.equal(r.data.status,'blocked');
+   assert.equal(r.data.actions.length,0);assert.equal(r.data.persisted,false);
+  }
+  r=await simulate('no_training');assert.equal(r.data.status,'rejected');assert.equal(r.data.candidate.quizScore,null);
+  r=await simulate('low_quiz');assert.equal(r.data.status,'submitted');assert.ok(r.data.candidate.quizScore<4);
+  r=await simulate('hierarchy');assert.equal(r.data.status,'submitted');assert.equal(r.data.candidate.respectsHierarchy,false);
+  r=await simulate('regular',[step('start_review'),{...step('start_interview'),interviewAt:'2026-12-03T10:00:00Z',interviewChannel:'TEST'},step('complete_interview'),step('accept_conditional')]);
+  assert.equal(r.status,200);assert.equal(r.data.status,'conditional');assert.equal(r.data.projected.specialty,'Nee');
+  const accepted=[step('start_review'),step('accept_conditional'),step('accept')];
+  r=await simulate('regular',accepted);assert.equal(r.data.status,'accepted');assert.equal(r.data.projected.specialty,'Stage');
+  r=await simulate('regular',[...accepted,step('training_fail')]);assert.equal(r.data.projected.specialty,'Stage');
+  r=await simulate('regular',[...accepted,step('training_pass')]);assert.equal(r.data.projected.specialty,'Ja');
+  for(const exit of ['voluntary','dismissed']){
+   r=await simulate('regular',[...accepted,step('training_pass'),step(exit)]);
+   assert.equal(r.data.projected.specialty,'Nee');assert.equal(r.data.projected.pathway,'Afgesloten');
+  }
+  r=await simulate('regular',[...accepted,step('override_reject')]);assert.equal(r.data.status,'rejected');assert.equal(r.data.projected.specialty,'Nee');
+  r=await simulate('regular',[step('withdraw')]);assert.equal(r.data.status,'withdrawn');
+  for(const scenario of ['already_qualified','restricted']){
+   r=await simulate(scenario,[step('start_review'),step('accept')]);assert.equal(r.status,409);
+  }
+  r=await simulate('regular',[step('accept')]);assert.equal(r.status,409);
+  r=await api('test-mode','POST',{scenario:'regular',history:[],discordId:id});assert.equal(r.status,400);
+  for(const deniedActor of [leader,{...valid,discordPoliceRank:null},{...valid,portalTechnicalMode:true},{...valid,portalDeveloperReadOnly:true},{...valid,role:'middenkader',departmentRoles:{politie:'middenkader'}}]){
+   reviewer=deniedActor;
+   assert.equal((await api('test-mode')).status,403);
+   assert.equal((await simulate('regular')).status,403);
+  }
+  reviewer={...valid,role:'korpsleiding',departmentRoles:{politie:'korpsleiding'},discordPoliceRank:'korpsleiding'};
+  assert.equal((await api('test-mode')).status,200);
+ });
+ assert.equal(db.docs.size,0);
+});
+
+test('elapsed time and AI self-disclosure are confined to authorized reviewers',async()=>{
+ const db=mockDb();let reviewer=leader;
+ const opts=options({db,getActor:()=>reviewer});
+ let time=now;opts.now=()=>time;
+ await withServer(opts,async api=>{
+  const before=db.docs.size;
+  let r=await api('form-timer','POST',{track:'ambulance'});
+  assert.equal(r.status,409);
+  r=await api('form-timer','POST',{track:'depannage'});
+  assert.equal(r.status,200);assert.equal(db.docs.size,before);
+  assert.deepEqual(Object.keys(r.data),['token']);
+  const formTimer=r.data.token;
+  r=await api('telemetry','POST',{discordId:id,totalPlaySeconds:40000,
+   firstServerJoinAt:'2026-11-01T00:00:00.000Z'},secret);
+  assert.equal(r.status,202);
+  time=new Date(now.valueOf()+103000);
+  const payload={department:'depannage',formTimer,declaredAiUse:'language',
+   motivation:'Ik wil de depannagedienst versterken en alle nodige opleidingen volgen.'};
+  r=await api('submit','POST',{...payload,scenarioAnswer:'te kort'});
+  assert.equal(r.status,400);
+  r=await api('submit','POST',payload);
+  assert.equal(r.status,201);
+  for(const key of ['formElapsedSeconds','declaredAiUse','scenario','formTimer'])
+   assert.equal(Object.hasOwn(r.data,key),false);
+  r=await api('me');
+  assert.equal(r.status,200);
+  for(const key of ['formElapsedSeconds','declaredAiUse','scenario','formTimer'])
+   assert.equal(Object.hasOwn(r.data.cases[0],key),false);
+  r=await api('review?dept=depannage');
+  assert.equal(r.data.cases[0].formElapsedSeconds,103);
+  assert.equal(r.data.cases[0].declaredAiUse,'language');
+  assert.match(r.data.cases[0].scenario.answer,/ploeg/);
+  assert.equal(Object.hasOwn(r.data.cases[0],'formTimer'),false);
+  r=await api('review?dept=depannage&discordId='+id);
+  assert.equal(r.data.cases[0].formElapsedSeconds,103);
+  reviewer={...leader,departments:['brandweer'],departmentRoles:{brandweer:'officierenkader'}};
+  r=await api('review?dept=depannage');
+  assert.equal(r.status,403);
  });
 });

@@ -112,6 +112,8 @@ RUN node --test tests/service-applications-policy.test.js
 RUN node --test tests/application-quiz.test.js
 RUN node --test tests/application-tracks.test.js
 RUN node --test tests/service-applications-routes.test.js
+RUN node --test tests/application-stage-policy.test.js
+RUN node --test tests/application-review-metadata.test.js
 RUN node --test tests/request-provenance-flow.test.js
 RUN node --test tests/leave-dual-recipient-notices.test.js
 RUN node --test tests/personnel-name-dossier-shortcuts.test.js

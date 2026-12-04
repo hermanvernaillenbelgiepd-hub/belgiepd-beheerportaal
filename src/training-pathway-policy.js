@@ -1,6 +1,7 @@
 import {roleForDepartment} from './leave-policy.js';
 import {personSeries} from './training-request-policy.js';
 import {TRAINING_REQUEST_COURSE_CATALOG} from '../public/training-course-catalog.js';
+import {POLICE_APPLICATION_STAGE_MAPPINGS} from './specialty-role-presets.js';
 
 export const PATHWAY_COLLECTION='bpd_training_pathway_courses';
 export const PERSONAL_PATHWAY_COLLECTION='bpd_training_pathway_person_requirements';
@@ -142,10 +143,14 @@ export function groupRequirementApplies(person,course,rule,now=new Date().toISOS
 // Aanscherpingen uit verschillende doelgroepen worden gecombineerd, niet vervangen.
 export function effectivePathwayCourse(person,course,groupRules=[],personalRule=null,
  now=new Date().toISOString().slice(0,10)){
+ const mapping=person?.dept==='politie'&&course.department==='politie'?
+   Object.values(POLICE_APPLICATION_STAGE_MAPPINGS).find(x=>keyName(x.course)===keyName(course.name)):null;
+ const admission=mapping?person.specialties?.find(x=>x.label===mapping.label&&['Stage','Ja'].includes(x.value)&&
+     typeof x.applicationStageAt==='string'&&Number.isFinite(Date.parse(x.applicationStageAt))):null;
  const baseApplies=requirementApplies(person,course,now);
  const applicable=groupRules.filter(rule=>groupRequirementApplies(person,course,rule,now));
  const own=personalRequirementApplies(person,course,personalRule,now);
- if(!baseApplies&&!applicable.length&&!own)
+ if(!baseApplies&&!applicable.length&&!own&&!admission)
    return {...course,mandatory:false};
  const durations=[
    ...(baseApplies?[course.validMonths]:[]),
@@ -153,12 +158,23 @@ export function effectivePathwayCourse(person,course,groupRules=[],personalRule=
    ...applicable.map(rule=>rule.validMonths)
  ].filter(x=>Number.isInteger(x)&&x>0);
  return {...course,mandatory:true,targetKind:'alle',targetValue:'',
-   effectiveDate:null,validMonths:durations.length?Math.min(...durations):0};
+   effectiveDate:null,validMonths:durations.length?Math.min(...durations):0,
+   ...(admission?{applicationRequired:true,applicationStageAt:admission.applicationStageAt,
+     applicationQualification:admission.value,applicationSpecialtyLabel:mapping.label}:{})};
 }
 export function pathwayProgress(person,course,records=[],requests=[],now=new Date().toISOString().slice(0,10)){
+ const admissionAt=course.applicationStageAt;
+ const admissionDay=admissionAt?new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Brussels',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(admissionAt)):null;
  const matches=records.filter(x=>keyName(x.courseName)===keyName(course.name)&&
    x.status!=='verwijderd'&&x.testRecord!==true&&
-   x.rosterStatus!=='ter_controle'&&isoDay(x.eventDate));
+   x.rosterStatus!=='ter_controle'&&isoDay(x.eventDate)&&
+   (!admissionAt||(()=>{
+     const created=x.createdAt?.toDate?.()||x.createdAt;
+     const createdMs=created instanceof Date?created.getTime():typeof created==='string'?Date.parse(created):NaN;
+     return x.eventDate>=admissionDay&&createdMs>=Date.parse(admissionAt)&&
+       (x.result!=='geslaagd'||course.applicationQualification==='Ja'&&
+        x.rosterStatus==='klaar_voor_manuele_invoer'&&x.appliedSpecialtyLabel===(course.applicationSpecialtyLabel||'Motor'));
+   })()));
  matches.sort((a,b)=>String(b.eventDate).localeCompare(String(a.eventDate)));
  const pass=matches.find(x=>x.result==='geslaagd');
  const latest=matches[0]||null;

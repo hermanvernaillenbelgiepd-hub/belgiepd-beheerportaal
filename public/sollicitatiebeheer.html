@@ -63,6 +63,15 @@ html[data-bpd-theme="light"] .status{color:#204668;background:#e9f1fa}
 </header>
 <main>
 <h1>Beoordelingswachtrij</h1>
+<section class="panel" id="sandboxPanel" hidden aria-label="Afzonderlijke sollicitatie-testmodus">
+ <details id="sandboxFold"><summary><strong>TESTMODUS – fictieve sollicitaties</strong></summary>
+ <p><strong>Uitsluitend simulatie.</strong> Geen echte aanvragen, dossiers, rollen, meldingen of weekrapporten worden aangemaakt of aangepast. Je kunt testen terwijl de echte sollicitaties gesloten zijn.</p>
+ <div class="controls"><label>Scenario<select id="sandboxScenario"></select></label>
+ <button class="action" id="sandboxStart" type="button">Start / reset scenario</button></div>
+ <p id="sandboxFeedback" class="status" role="status" aria-live="polite"></p>
+ <div id="sandboxResult" hidden></div>
+ </details>
+</section>
 <p>Per hulpdienst alleen de sollicitaties waarvoor je geverifieerde leidinggevende inzage hebt. Motivering en beslissingen worden afzonderlijk gelogd. Aanvaarding geeft <strong>geen automatische personeelsfiche, rang of Discord-rol</strong>.</p>
 <section class="panel" id="openingPanel" aria-label="Sollicitaties openen of sluiten">
 <h2>Sollicitaties openen / sluiten</h2>
@@ -94,6 +103,10 @@ html[data-bpd-theme="light"] .status{color:#204668;background:#e9f1fa}
 <option value="rejected">Afgewezen</option>
 <option value="withdrawn">Ingetrokken</option>
 </select></label>
+<label>AI-hulp (zelf opgegeven)<select id="caseAiUse">
+<option value="">Alles</option><option value="none">Geen AI-hulp</option>
+<option value="language">Taal of spelling</option><option value="content">Inhoud</option>
+<option value="unknown">Niet opgegeven</option></select></label>
 <label>Zoek kandidaat (Discord-ID)<input id="caseSearch" type="search" inputmode="numeric" autocomplete="off" placeholder="Volledig Discord-ID" aria-label="Filter op Discord-ID of zoek een volledig ID"></label>
 <button id="caseSearchButton" class="action secondary" type="button">Zoek volledig ID</button>
 <button id="refresh" class="action" type="button">Vernieuwen</button>
@@ -123,8 +136,95 @@ const fmt=value=>typeof value==='string'&&Number.isFinite(Date.parse(value))?
  new Date(value).toLocaleString('nl-BE',{timeZone:'Europe/Brussels',
   day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}):
  'Onbekend';
+const aiUseLabels={none:'Geen AI-hulp',language:'Taal of spelling',content:'Inhoud'};
 let auth=null,authSdk=null,rows=[],canDecide=false,canOverride=false,visibleCount=5,limited=false;
 let trackCatalog=[],openingState=null,instructorTrack=null;
+let sandboxHistory=[],sandboxCurrent=null,sandboxEpoch=0;
+function resetSandbox(){
+ sandboxEpoch++;sandboxHistory=[];sandboxCurrent=null;
+ $('sandboxPanel').hidden=true;$('sandboxFold').open=false;
+ $('sandboxResult').hidden=true;$('sandboxResult').replaceChildren();
+ $('sandboxScenario').replaceChildren();$('sandboxFeedback').textContent='';
+}
+async function loadSandbox(){
+ const epoch=++sandboxEpoch,user=auth?.currentUser;
+ $('sandboxPanel').hidden=true;
+ if(!user)return;
+ try{
+  const result=await api('test-mode');
+  if(epoch!==sandboxEpoch||auth.currentUser!==user||result.simulation!==true)return;
+  $('sandboxScenario').replaceChildren();
+  for(const entry of result.scenarios||[]){
+   const opt=document.createElement('option');opt.value=entry.id;opt.textContent=entry.label;
+   $('sandboxScenario').append(opt);
+  }
+  $('sandboxPanel').hidden=false;
+ }catch{/* No access: keep test controls invisible. */}
+}
+function sandboxText(parent,tag,value){
+ const node=document.createElement(tag);node.textContent=String(value);parent.append(node);return node;
+}
+function renderSandbox(data){
+ const root=$('sandboxResult');root.replaceChildren();root.hidden=false;
+ const statusLabels={...states,blocked:'Indiening geblokkeerd'};
+ sandboxText(root,'h3','TEST · '+data.candidate.name+' · '+data.candidate.reference);
+ sandboxText(root,'p','Status: '+(statusLabels[data.status]||data.status)+(data.reason?' · '+data.reason:''));
+ sandboxText(root,'p','FiveM (fictief): '+(data.candidate.verified?data.candidate.hours+' uur · '+data.candidate.days+' dagen':'Niet geverifieerd'));
+ sandboxText(root,'p','Opleidingsbereidheid: '+(data.candidate.trainingWilling?'JA':'NEE')+
+  ' · Hiërarchie: '+(data.candidate.respectsHierarchy===null?'Niet ingevuld':data.candidate.respectsHierarchy?'JA':'NEE')+
+  ' · Quiz: '+(data.candidate.quizScore===null?'Niet afgelegd':data.candidate.quizScore+'/'+data.candidate.quizTotal));
+ if(data.interview)sandboxText(root,'p','Gesprek: '+(data.interview.at?fmt(data.interview.at):'Nog te plannen')+' · '+(data.interview.channel||'Geen locatie'));
+ sandboxText(root,'h3','Gesimuleerde gevolgen (geen werkelijke uitvoering)');
+ const effects=document.createElement('div');effects.className='case';
+ for(const [label,key] of [['Personeelslijst / dossierstatus','specialty'],['Mijn opleidingstraject','pathway'],['Patch','patch'],['Discord','discord'],['Dossierhistoriek','dossier'],['Meldingen','notification'],['Weekrapport','weekReport']])
+  sandboxText(effects,'p',label+': '+data.projected[key]);
+ root.append(effects);
+ sandboxText(root,'h3','Testhistoriek');
+ const history=document.createElement('ol');
+ for(const event of data.events)sandboxText(history,'li',event.label+(event.reason?' – '+event.reason:''));
+ root.append(history);
+ if(!data.actions.length){sandboxText(root,'p','Scenario afgerond. Gebruik Start / reset scenario om opnieuw te testen.');return;}
+ const actions=document.createElement('div');actions.className='actions';
+ for(const option of data.actions){
+  const button=sandboxText(actions,'button',option.label);button.type='button';button.className='action secondary';
+  button.onclick=()=>{
+   const reason=prompt('TEST – '+option.label+' · motivering (10–250 tekens)', 'Fictieve testbeslissing voor dit scenario.');
+   if(reason===null)return;
+   if(reason.trim().length<10||reason.length>250){$('sandboxFeedback').textContent='Geef een motivering van 10–250 tekens.';return;}
+   const step={action:option.action,reason:reason.trim()};
+   if(option.action==='start_interview'){
+    const date=prompt('TEST – datum/tijd van het gesprek (JJJJ-MM-DDTHH:MM, lokale tijd)','');
+    if(date===null)return;
+    if(date){const d=new Date(date);if(!Number.isFinite(d.getTime())){$('sandboxFeedback').textContent='Ongeldig tijdstip.';return;}step.interviewAt=d.toISOString();}
+    const channel=prompt('TEST – fictieve gesprekslocatie of kanaal','TEST-gespreksruimte');
+    if(channel===null)return;
+    if(channel.trim())step.interviewChannel=channel.trim();
+   }
+   void sandboxRun([...sandboxHistory,step]);
+  };
+ }
+ root.append(actions);
+}
+async function sandboxRun(history){
+ if($('sandboxStart').disabled)return;
+ const scenario=$('sandboxScenario').value,epoch=sandboxEpoch,user=auth?.currentUser;
+ if(!scenario||!user)return;
+ $('sandboxStart').disabled=true;$('sandboxScenario').disabled=true;
+ $('sandboxResult').querySelectorAll('button').forEach(b=>b.disabled=true);
+ try{
+  const data=await api('test-mode','POST',{scenario,history});
+  if(epoch!==sandboxEpoch||auth.currentUser!==user)return;
+  if(data.simulation!==true||data.persisted!==false)throw Error('Geen geldig testresultaat');
+  sandboxHistory=history;sandboxCurrent=data;renderSandbox(data);
+  $('sandboxFeedback').textContent='TEST – uitsluitend fictieve gegevens, niets opgeslagen.';
+ }catch(error){if(epoch===sandboxEpoch)$('sandboxFeedback').textContent=error.message}
+ finally{if(epoch===sandboxEpoch){$('sandboxStart').disabled=false;$('sandboxScenario').disabled=false;$('sandboxResult').querySelectorAll('button').forEach(b=>b.disabled=false);}}
+}
+$('sandboxStart').onclick=()=>void sandboxRun([]);
+$('sandboxScenario').onchange=()=>{
+ sandboxHistory=[];sandboxCurrent=null;$('sandboxResult').hidden=true;$('sandboxResult').replaceChildren();
+ $('sandboxFeedback').textContent='Start het gekozen testscenario.';
+};
 function feedback(message){$('feedback').textContent=message}
 const ownDept=()=>String($('department').value);
 const trackTitle=id=>trackCatalog.find(t=>t.id===id)?.label||id;
@@ -202,6 +302,7 @@ function render(){
  const search=$('caseSearch').value.trim();
  const filtered=rows.filter(x=>(!$('caseStatus').value||x.status===$('caseStatus').value)&&
    (!$('caseTrack').value||(x.track||x.department)===$('caseTrack').value)&&
+   (!$('caseAiUse').value||(x.declaredAiUse||'unknown')===$('caseAiUse').value)&&
    (!search||String(x.discordId||'').includes(search)));
  $('matchSummary').textContent=filtered.length+' passende dossiers van '+rows.length+
    ' geladen'+(limited?' (maximaal 100 geladen; verfijn je selectie)':'')+'.';
@@ -226,6 +327,13 @@ function render(){
   const stamp=document.createElement('small');
   stamp.textContent='Ingediend '+fmt(item.createdAt)+' · Gewijzigd '+fmt(item.updatedAt);
   card.append(stamp);
+  const reviewMeta=document.createElement('p');reviewMeta.className='note';
+  const seconds=item.formElapsedSeconds;
+  const elapsed=Number.isSafeInteger(seconds)&&seconds>=0?
+   Math.floor(seconds/60)+' min '+seconds%60+' s':'niet gemeten';
+  reviewMeta.textContent='Verstreken invultijd (incl. pauzes): '+elapsed+
+   ' · AI-hulp (zelf opgegeven): '+(aiUseLabels[item.declaredAiUse]||'Niet opgegeven');
+  card.append(reviewMeta);
   const details=document.createElement('details');
   const summary=document.createElement('summary');summary.textContent='Motivering bekijken';
   const note=document.createElement('p');note.className='note';note.textContent=item.motivation||'—';
@@ -266,6 +374,21 @@ function render(){
    details.append(training);
   }
   card.append(details);
+  if(item.scenario?.prompt&&item.scenario?.answer){
+   const scenario=document.createElement('details');
+   const title=document.createElement('summary');title.textContent='Scenarioantwoord';
+   const prompt=document.createElement('p');prompt.textContent=item.scenario.prompt;
+   const answer=document.createElement('p');answer.className='note';answer.textContent=item.scenario.answer;
+   scenario.append(title,prompt,answer);
+   if(Array.isArray(item.scenarioCriteria)&&item.scenarioCriteria.length){
+    const heading=document.createElement('strong');heading.textContent='Beoordelingscriteria · menselijke beoordeling';
+    const list=document.createElement('ul');
+    for(const criterion of item.scenarioCriteria){const li=document.createElement('li');li.textContent=criterion;list.append(li)}
+    const explanation=document.createElement('p');explanation.textContent='Gebruik deze aandachtspunten bij de motivering en gespreksronde. Geen automatische scenarioscore of afwijzing.';
+    scenario.append(heading,list,explanation);
+   }
+   card.append(scenario);
+  }
   if(item.quizSummary){
    const quiz=document.createElement('details');
    const quizTitle=document.createElement('summary');
@@ -291,6 +414,13 @@ function render(){
    const summary=document.createElement('summary');summary.textContent='Interne gespreksnotities (alleen bevoegd kader)';
    const note=document.createElement('p');note.className='note';note.textContent=item.interviewNotes;
    internal.append(summary,note);card.append(internal);
+  }
+  if(item.status==='accepted'&&['politie_motard','politie_k9','politie_rago','politie_dispatch'].includes(item.track)){
+   const stageInfo=document.createElement('p');stageInfo.className='note';
+   stageInfo.textContent=item.stageIntegrated===true?
+    'Stagekoppeling geregistreerd bij aanvaarding. Raadpleeg het personeelsdossier voor de actuele opleidingsstatus.':
+    'Geen automatische stagekoppeling geregistreerd. De aanvaarding alleen verleent geen specialisatie of Discord-rol.';
+   card.append(stageInfo);
   }
   if(item.decisionReason){
    const previous=document.createElement('small');
@@ -464,7 +594,7 @@ async function load(){
   visibleCount=5;
   $('permission').textContent=canOverride?
    'Centrale back-upbevoegdheid: je mag alle diensten beoordelen en bestaande beslissingen gemotiveerd overrulen. Geen automatische personeelsrechten.':
-   instructorTrack?'Je beoordeelt uitsluitend MOTARD-sollicitaties. Een aanvaarding kent nog geen MOTARD-status of personeelsrechten toe.':
+   instructorTrack?'Je beoordeelt uitsluitend MOTARD-sollicitaties. Een definitieve aanvaarding kan bij een geactiveerde pilot de MOTARD-stage registreren; geen automatische Discord-rol of rang.':
    canDecide?'Je kunt beslissen over sollicitaties van deze hulpdienst. Een aanvaarding stelt niemand automatisch aan.':
    'Inzage alleen. Beoordelingen zijn voorbehouden aan geverifieerde dienstleiding.';
   $('overview').hidden=false;
@@ -482,7 +612,7 @@ $('caseTrack').onchange=()=>{visibleCount=5;render()};
 $('openingTrack').onchange=()=>void loadOpening();
 $('openingRefresh').onclick=()=>void loadOpening();
 $('openingToggle').onclick=()=>void toggleOpening();
-$('caseStatus').onchange=()=>{visibleCount=5;render()};
+$('caseStatus').onchange=$('caseAiUse').onchange=()=>{visibleCount=5;render()};
 $('caseSearch').addEventListener('input',()=>{visibleCount=5;render()});
 $('caseSearchButton').onclick=()=>{
  const search=$('caseSearch').value.trim();
@@ -507,7 +637,9 @@ $('moreCases').onclick=()=>{visibleCount+=10;render()};
   setupPortalLogin({button:$('login'),auth,authModule:authSdk,config:conf,
    onError:e=>feedback(e.message)});
   authSdk.onAuthStateChanged(auth,user=>{
+   resetSandbox();$('sandboxStart').disabled=false;$('sandboxScenario').disabled=false;
    if(user)void (async()=>{
+    void loadSandbox();
     instructorTrack=null;$('department').disabled=false;$('openingPanel').hidden=false;
     const requested=new URLSearchParams(location.search).get('track');
     if(requested==='politie_motard')$('department').value='politie';

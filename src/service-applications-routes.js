@@ -5,8 +5,9 @@ import {getAuth} from 'firebase-admin/auth';
 import {discordSessionFresh} from './portal-session-policy.js';
 import {getFirestore} from 'firebase-admin/firestore';
 import {timingSafeEqual} from 'node:crypto';
-import {publicApplicationQuestions,cleanInteractiveApplication,TRAINING_REFUSAL_REASON}
+import {publicApplicationQuestions,applicationReviewChoices,scenarioReviewCriteria,cleanInteractiveApplication,TRAINING_REFUSAL_REASON}
  from './application-quiz.js';
+import {issueApplicationTimer,applicationElapsedSeconds,declaredApplicationAiUse} from './application-review-metadata.js';
 import {APPLICATION_TRACKS,APPLICATION_DEPARTMENTS,APPLICATION_OPENINGS_COLLECTION,
  applicationTrack,trackForApplication,policeTrackEligibility,canManageTrack,
  isCentralApplicationAuthority,cleanOpeningChange}
@@ -14,6 +15,8 @@ import {APPLICATION_TRACKS,APPLICATION_DEPARTMENTS,APPLICATION_OPENINGS_COLLECTI
 import {verifiedDiscordIdentity,USER_COLLECTION} from './user-access.js';
 import {verifyGuildAuthorizationRoles} from './discord-guild-authorization.js';
 import {MOTOR_INSTRUCTOR_DISCORD_ID} from './motor-instructor-roster-policy.js';
+import {APPLICATION_STAGE_TRACKS,applicationStageEnabled,syncApplicationStage} from './application-stage-policy.js';
+import {sandboxScenarios,runApplicationSandbox} from './application-sandbox.js';
 import {
  SERVICE_APPLICATION_DEPARTMENTS,SERVICE_APPLICATION_COLLECTION,
  SERVICE_EVIDENCE_COLLECTION,serviceApplicationsReady,serviceEvidenceIngestReady,
@@ -46,9 +49,12 @@ function safeReviewerApplication(data){
   interviewNotes:data.interviewNotes||null,
   quizSummary:data.quiz?.total?{total:data.quiz.total,
    correctCount:data.quiz.correctCount,version:data.quiz.version}:null,
-  quizChoices:data.quiz?.answers?publicApplicationQuestions(data.department).questions.map(q=>({
-   question:q.prompt,answer:q.options.find(x=>x.value===data.quiz.answers[q.id])?.label||'—'
-  })):null};
+  quizChoices:applicationReviewChoices(data.department,data.track||data.department,data.quiz),
+  stageIntegrated:data.stageIntegrated===true,
+  scenario:data.scenario||null,
+  scenarioCriteria:scenarioReviewCriteria(data.department,data.track||data.department,data.scenario),
+  formElapsedSeconds:Number.isSafeInteger(data.formElapsedSeconds)?data.formElapsedSeconds:null,
+  declaredAiUse:declaredApplicationAiUse(data.declaredAiUse)};
 }
 function evidenceStateFromDoc(data,id,env,now){
  return evaluateSignedServiceEvidence(data,id,env.BPD_FIVEM_EVIDENCE_SECRET,now);
@@ -144,10 +150,28 @@ export function installServiceApplicationRoutes(app,{
    canOverride:isCentralApplicationAuthority(actor)};
   next();
  }
+ // Test mode is independent of real application openings and FiveM availability.
+ // No Firestore factory or mutation is reachable from either sandbox handler.
+ function sandboxAuthority(req,res,next){
+  res.set('Cache-Control','private, no-store');
+  if(!isCentralApplicationAuthority(req.bpd))return denied(res,403,'TESTMODUS is uitsluitend voor geverifieerd Politie OK/KL');
+  return next();
+ }
+ app.get('/api/service-applications/test-mode',requireManager,sandboxAuthority,(_req,res)=>
+  res.json({simulation:true,persisted:false,scenarios:sandboxScenarios()}));
+ app.post('/api/service-applications/test-mode',requireManager,sandboxAuthority,(req,res)=>{
+  try{return res.json(runApplicationSandbox(req.body))}
+  catch(e){return denied(res,e.status||400,e.status?e.message:'Ongeldig testscenario')}
+ });
  // Only prompts/options are public: never publish answer keys or scores.
  app.get('/api/service-applications/questions',(req,res)=>{
   res.set('Cache-Control','no-store');
-  try{return res.json(publicApplicationQuestions(req.query?.department))}
+  try{
+   const dept=req.query?.department,track=req.query?.track;
+   if(track!==undefined&&(typeof track!=='string'||!trackForApplication(dept,track)))
+    return denied(res,400,'Ongeldige sollicitatiecategorie');
+   return res.json(publicApplicationQuestions(dept,track,req.query?.variation==='1'));
+  }
   catch{return denied(res,400,'Onbekende sollicitatiedienst')}
  });
  // Opening switches are independently audited operational decisions. They
@@ -228,12 +252,25 @@ export function installServiceApplicationRoutes(app,{
     cases:records.filter(x=>x.exists).map(x=>safeApplication(x.data()))});
   }catch{return denied(res,503,'Eigen sollicitaties tijdelijk niet beschikbaar')}
  });
+ // The timer is stateless; expiry or a missing timer never blocks submission.
+ app.post('/api/service-applications/form-timer',ownDiscord,async(req,res)=>{
+  if(!statusOpen(env))return denied(res,503,'Sollicitaties zijn nog gesloten');
+  const track=applicationTrack(req.body?.track);
+  if(!track)return denied(res,400,'Ongeldige sollicitatiecategorie');
+  try{
+   if(!await trackOpen(dbFactory(),track.id))
+    return denied(res,409,'Deze sollicitatie staat momenteel gesloten');
+   return res.json({token:issueApplicationTimer(req.serviceApplicant.id,track.id,now(),
+    env.BPD_FIVEM_EVIDENCE_SECRET)});
+  }catch{return denied(res,503,'Invulduur tijdelijk niet beschikbaar')}
+ });
  app.post('/api/service-applications/submit',ownDiscord,async(req,res)=>{
   if(!statusOpen(env))return denied(res,503,'Sollicitaties zijn nog gesloten');
   let application,interactive;
   try{
    application=cleanServiceApplication(req.body);
-   interactive=cleanInteractiveApplication(req.body,application.department);
+   interactive=cleanInteractiveApplication(req.body,application.department,
+    trackForApplication(application.department,application.track)?.id);
   }catch(e){return denied(res,e.status||400,e.message)}
   const id=req.serviceApplicant.id,db=dbFactory();
   const track=trackForApplication(application.department,application.track);
@@ -254,7 +291,10 @@ export function installServiceApplicationRoutes(app,{
    const key=applicationKey(track.id,id);
    const ref=db.collection(SERVICE_APPLICATION_COLLECTION).doc(key);
    const audit=ref.collection('audit').doc();
-   const at=now().toISOString();
+   const submittedAt=now();
+   const at=submittedAt.toISOString();
+   const formElapsedSeconds=applicationElapsedSeconds(req.body.formTimer,id,track.id,
+    submittedAt,env.BPD_FIVEM_EVIDENCE_SECRET);
    await db.runTransaction(async tx=>{
     const opening=await tx.get(db.collection(APPLICATION_OPENINGS_COLLECTION).doc(track.id));
     const old=await tx.get(ref);
@@ -271,6 +311,8 @@ export function installServiceApplicationRoutes(app,{
      experienceDetails:interactive.experienceDetails,
      expectations:interactive.expectations,strengths:interactive.strengths,
      trainingWilling:interactive.trainingWilling,quiz:interactive.quiz,
+     scenario:interactive.scenario,formElapsedSeconds,
+     declaredAiUse:declaredApplicationAiUse(req.body.declaredAiUse),
      status:rejected?'rejected':'submitted',revision:1,
      eligibilityVerifiedAt:proof.verifiedAt,createdAt:at,updatedAt:at,
      decisionReason:rejected?TRAINING_REFUSAL_REASON:null,
@@ -409,6 +451,10 @@ export function installServiceApplicationRoutes(app,{
        interviewChannel:decision.interviewChannel||null
       }:{}),
       ...(internal?{interviewNotes:decision.reason}:{})};
+     const stageChanged=applicationStageEnabled(env,track.id)?
+      await syncApplicationStage(tx,{db,env,track,discordId,previousStatus:old.status,nextStatus:status,
+       actor:req.bpd,roster:req.serviceReviewer.roster,key:ref.id,at,verifyRoles:verifyInstructorRoles}):false;
+     if(stageChanged)updated.stageIntegrated=true;
      tx.update(ref,updated);
      tx.create(ref.collection('audit').doc(),{action:decision.action,
       by:req.bpd.discordId,at,reason:decision.reason,from:old.status,to:status,
@@ -416,8 +462,8 @@ export function installServiceApplicationRoutes(app,{
        interviewAt:decision.interviewAt||null,
        interviewChannel:decision.interviewChannel||null
       }:{}),
-      personnelRightsChanged:false,personnelCreated:false,discordRolesChanged:false});
-     return {department:dept,track:track.id,status,revision:updated.revision};
+      personnelRightsChanged:false,personnelCreated:false,discordRolesChanged:false,stageChanged});
+     return {department:dept,track:track.id,status,revision:updated.revision,stageChanged};
     });
     return res.json({...result,personnelCreated:false,discordRolesChanged:false});
    }catch(e){return denied(res,e.status||503,e.status?e.message:'Beoordeling kon niet worden opgeslagen')}
@@ -459,17 +505,21 @@ export function installServiceApplicationRoutes(app,{
      const updated={status:body.targetStatus,revision:before.revision+1,
       updatedAt:at,decisionReason:body.reason.trim(),decidedBy:req.bpd.discordId,
       overriddenAt:at,overriddenBy:req.bpd.discordId};
+     const stageChanged=(applicationStageEnabled(env,track.id)||before.stageIntegrated===true)&&Object.hasOwn(APPLICATION_STAGE_TRACKS,track.id)?
+      await syncApplicationStage(tx,{db,env,track,discordId,previousStatus:before.status,nextStatus:body.targetStatus,
+       actor:req.bpd,roster:req.serviceReviewer.roster,key:ref.id,at,verifyRoles:verifyInstructorRoles,wasIntegrated:before.stageIntegrated===true}):false;
+     if(stageChanged||before.stageIntegrated===true&&body.targetStatus!=='accepted')updated.stageIntegrated=body.targetStatus==='accepted';
      tx.update(ref,updated);
      tx.create(ref.collection('audit').doc(),{
       action:'override',by:req.bpd.discordId,at,reason:body.reason.trim(),
       from:before.status,to:body.targetStatus,
       previousDecidedBy:before.decidedBy||null,
       previousReason:before.decisionReason||null,
-      previousRevision:before.revision,
+      previousRevision:before.revision,stageChanged,
       personnelRightsChanged:false,personnelCreated:false,
       discordRolesChanged:false});
      return {department:track.department,track:track.id,status:body.targetStatus,
-      revision:updated.revision,overridden:true,
+      revision:updated.revision,overridden:true,stageChanged,
       personnelCreated:false,discordRolesChanged:false};
     });
     return res.json(result);
