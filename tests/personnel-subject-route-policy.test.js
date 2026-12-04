@@ -5,6 +5,8 @@ import {requiresExistingPersonnelSubject} from '../src/personnel-subject-route-p
 
 test('New personnel intake never requires a pre-existing dossier',()=>{
   assert.equal(requiresExistingPersonnelSubject('/api/personnel/new'),false);
+  assert.equal(requiresExistingPersonnelSubject('/api/personnel/intake-eligibility'),false);
+  assert.equal(requiresExistingPersonnelSubject('/api/personnel/intake-eligibility/other'),true);
   assert.equal(requiresExistingPersonnelSubject('/api/personnel/call-suggestion'),true);
   assert.equal(requiresExistingPersonnelSubject('/api/personnel/overview'),true);
 });
@@ -32,6 +34,13 @@ test('Express middleware uses the new subject-route decision without bypassing s
   assert.match(server,/if\(target\.length!==1\)/);
   assert.match(server,/if\(!canReadPersonnelSubject\(req\.bpd,target\[0\]\)\)/);
   assert.match(editor,/app\.post\('\/api\/personnel\/new',requireDossierUser/);
+  const precheck=editor.slice(editor.indexOf("app.get('/api/personnel/intake-eligibility'"),editor.indexOf("app.post('/api/personnel/new'"));
+  assert.match(precheck,/requireDossierUser/);
+  assert.match(precheck,/!canCreatePersonnel\(req\.bpd,dept\)/);
+  assert.match(precheck,/!validPersonnelKey\(dept,id\)/);
+  assert.match(precheck,/await readIntakeEligibility\(id\)/);
+  assert.match(precheck,/portalDeveloperReadOnly===true/);
+  assert.doesNotMatch(precheck,/getSnapshot\(/);
   assert.match(editor,/!personnelCreationEnabled\(process\.env\)/);
   assert.match(editor,/!canCreatePersonnel\(req\.bpd,proposed\.dept\)/);
   assert.match(editor,/!canAuthorisePoliceEntryRank\(req\.bpd,proposed\.dept,proposed\.rank\)/);
