@@ -3,6 +3,7 @@ import {TO_CATEGORIES} from './to-board-policy.js';
 import {radioMarkedUnavailable,stripRadioNBMarkers,radioMarkedPair,radioMarkedStreamer,stripRadioStreamerMarker} from '../public/to-radio-availability.js';
 
 const ORIGIN='https://api.sonoranradio.com';
+const BPD_RADIO_URL='https://app.belgiepd.be/api/v1/radio/users';
 // Servercache: maximaal één Sonoran API-aanvraag per vijf seconden,
 // ook bij meerdere open TO-vensters. Mislukte polls worden als stale gemarkeerd.
 const REFRESH_SECONDS=5;
@@ -83,11 +84,18 @@ export function parseSonoranName(value){
     ?number.slice(0,40):null,displayName,importable};
 }
 function configuration(env){
+  if(env.BPD_RADIO_SOURCE==='belgiepd'){
+    const raw=env.BPD_APP_API_BEARER_TOKEN;
+    const key=typeof raw==='string'&&raw.length<=4096&&!/[\x00-\x1f\x7f]/.test(raw)?raw.trim():'';
+    const autoEnd=env.BPD_RADIO_APP_AUTO_END==='true';
+    return {source:'belgiepd',key,configured:true,autoEnd,
+      signature:hash(JSON.stringify(['belgiepd',key,autoEnd]))};
+  }
   const rawKey=env.SONORAN_RADIO_API_KEY,rawCommunity=env.SONORAN_RADIO_COMMUNITY_ID;
   const key=typeof rawKey==='string'?rawKey.trim():'';
   const communityId=typeof rawCommunity==='string'?rawCommunity.trim():'';
   const configured=Boolean(key&&rawKey.length<=4096&&!/[\x00-\x1f\x7f]/.test(rawKey)&&/^[A-Za-z0-9_-]{1,100}$/.test(communityId));
-  return {key,communityId,configured,signature:hash(JSON.stringify([rawKey??null,rawCommunity??null]))};
+  return {source:'sonoran',key,communityId,configured,signature:hash(JSON.stringify(['sonoran',rawKey??null,rawCommunity??null]))};
 }
 function protect(value,key){return key?value.split(key).join('[afgeschermd]'):value;}
 // Sonoran Radio v2's connected-users endpoint serializes "metadata" as a
@@ -120,7 +128,7 @@ function radioChannelState(metadata){
   return {channels,known:true};
 }
 export function activeSonoranChannels(metadata){return radioChannelState(metadata).channels;}
-function normalizedUsers(payload,key){
+function normalizedUsers(payload,key,{nameOnly=false}={}){
   if(!payload||typeof payload!=='object'||Array.isArray(payload)||!Array.isArray(payload.connectedUsers)||payload.connectedUsers.length>MAX_USERS)
     throw new Error('Invalid radio payload');
   const users=[],identities=new Set();
@@ -149,7 +157,7 @@ function normalizedUsers(payload,key){
     }
     if(!channels.length){notInChannel++;continue;}
     const channel=channels[0];
-    const stableIdentity=identity?'identity:'+identity:JSON.stringify(['name',rawName,channel]);
+    const stableIdentity=identity?'identity:'+identity:nameOnly?JSON.stringify(['belgiepd-name',rawName]):JSON.stringify(['name',rawName,channel]);
     if(identities.has(stableIdentity))continue;
     identities.add(stableIdentity);
     const name=protect(rawName,key),parsed=parseSonoranName(name);
@@ -180,6 +188,26 @@ function normalizedUsers(payload,key){
     }
   }
   return {users,connectedCount:payload.connectedUsers.length,channelStatusUnknown,notInChannel,uncertainUnits:[...uncertainUnits.values()]};
+}
+// BelgiumPD's supplied OpenAPI schema has users:[{name,channels:[{id,name}]}].
+// A null user list or an unknown/malformed response is a failure, never an empty radio.
+export function normalizeBelgiumPdRadio(payload,key=''){
+ if(!payload||!Array.isArray(payload.users)||payload.users.length>MAX_USERS)
+  throw Error('Invalid BelgiumPD radio payload');
+ const connectedUsers=payload.users.map(row=>{
+  if(!row||typeof row!=='object'||Array.isArray(row)||typeof row.name!=='string'||
+     !row.name.trim()||row.name.length>512||!Array.isArray(row.channels)||row.channels.length>128)
+    throw Error('Invalid BelgiumPD radio user');
+  const channels=row.channels.map(channel=>{
+    if(!channel||typeof channel!=='object'||!Number.isSafeInteger(channel.id)||channel.id<=0||
+       typeof channel.name!=='string'||channel.name.length>256)throw Error('Invalid BelgiumPD radio channel');
+    return channel.id;
+  });
+  // This feed has no verified stable account UUID; names are display labels.
+  // Never synthesize a writable identity or infer Discord accounts.
+  return {name:row.name,metadata:{state:{primaryChIds:channels}}};
+ });
+ return normalizedUsers({connectedUsers},key,{nameOnly:true});
 }
 async function boundedJSON(response){
   const declared=response.headers?.get?.('content-length');
@@ -231,23 +259,27 @@ export function createSonoranRadioService({env=process.env,fetchImpl=fetch,now=D
     job.promise=(async()=>{
       let result,failureMessage=SAFE_FAILURE;
       try{
-        const response=await fetchImpl(ORIGIN+'/v2/servers/'+encodeURIComponent(config.communityId)+'/connected-users',{
-          method:'GET',headers:{Authorization:'Bearer '+config.key,Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(8000)
+        const url=config.source==='belgiepd'?BPD_RADIO_URL:ORIGIN+'/v2/servers/'+encodeURIComponent(config.communityId)+'/connected-users';
+        const response=await fetchImpl(url,{
+          method:'GET',headers:{...(config.key?{Authorization:'Bearer '+config.key}:{}),Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(8000)
         });
         if(!response.ok){
           // Security-safe production diagnostic: status code only; no keys, URLs, headers, payloads or identities.
-          if(env.BPD_SONORAN_STATUS_DIAGNOSTIC==='true')console.warn('Sonoran Radio HTTP status:',Number(response.status));
-          if(response.status===401||response.status===403)failureMessage='Sonoran weigert de verbinding. Laat een beheerder de Community ID en API Key op de server controleren.';
+          if(env.BPD_SONORAN_STATUS_DIAGNOSTIC==='true')console.warn('Radio HTTP status:',config.source,Number(response.status));
+          if(response.status===401||response.status===403)failureMessage=config.source==='belgiepd'?'BelgiëPD-radio-API weigert toegang. Controleer de API-machtiging.':'Sonoran weigert de verbinding. Laat een beheerder de Community ID en API Key op de server controleren.';
+          else if(config.source==='belgiepd'&&response.status===404)failureMessage='BelgiëPD-radio-endpoint niet gevonden. Controleer /api/v1/radio/users.';
           else if(response.status===429)failureMessage='Sonoran ontvangt momenteel te veel aanvragen. Wacht even voordat je opnieuw ververst.';
           await response.body?.cancel?.().catch(()=>{});throw new Error('Radio request failed');
         }
-        const {users,connectedCount,channelStatusUnknown,notInChannel,uncertainUnits}=normalizedUsers(await boundedJSON(response),config.key);
+        const body=await boundedJSON(response);
+        const {users,connectedCount,channelStatusUnknown,notInChannel,uncertainUnits}=config.source==='belgiepd'?normalizeBelgiumPdRadio(body,config.key):normalizedUsers(body,config.key);
         result=payload({configured:true,connected:true,fetchedAt:new Date(now()).toISOString(),users,connectedCount,channelStatusUnknown,notInChannel,uncertainUnits});
       }catch{
         result=payload({configured:true,stale:Boolean(lastGood),fetchedAt:lastGood?.fetchedAt??null,
           users:lastGood?.users??[],connectedCount:lastGood?.connectedCount??0,
           channelStatusUnknown:lastGood?.channelStatusUnknown??0,notInChannel:lastGood?.notInChannel??0,uncertainUnits:lastGood?.uncertainUnits??[],message:failureMessage});
       }
+      if(config.source==='belgiepd')result={...result,source:'belgiepd',presenceAuthoritative:config.autoEnd===true};
       // An old request must not restore cached data after server bindings change.
       if(activeSignature!==config.signature)return read();
       if(result.connected)lastGood=structuredClone(result);
