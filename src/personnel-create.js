@@ -122,7 +122,7 @@ export function validateNewPersonnel(body){
     ...(Object.hasOwn(body,'eligibilityOverrideReason')?{eligibilityOverrideReason:body.eligibilityOverrideReason}:{})};
 }
 export function asCreatedPersonnel(d){
-  if(!d||!validPersonnelKey(d.dept,d.discordId)||
+  if(!d||d.state==='void'||!validPersonnelKey(d.dept,d.discordId)||
      !(d.dept==='politie'?ENTRY_POLICE_RANKS:TEST_RANKS[d.dept])?.includes(d.rank)||
      typeof d.name!=='string'||typeof d.call!=='string'||!EDITABLE_STATUSES.includes(d.status)&&!LEGACY_PERSONNEL_STATUSES.includes(d.status))return null;
   const {dept,discordId,name,call,rank,status}=d;

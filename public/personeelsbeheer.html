@@ -2841,6 +2841,13 @@ function render(){
       restricted.setAttribute('aria-label','Dossier afgeschermd');
       cell.append(restricted);
     }
+    if(person.canVoidIntake===true){
+      const wipe=document.createElement('button');wipe.type='button';wipe.className='alt small';
+      wipe.textContent='Foutieve fiche wissen';
+      wipe.title='Alleen foutieve manuele tijdelijke instroom; geen ontslag of personeelsarchief';
+      wipe.onclick=()=>void voidErroneousIntake(person);
+      cell.append(wipe);
+    }
     if(person.canManageLifecycle===true||person.canArchiveGlobally===true){
       const local=person.dept!=='politie'&&person.canManageLifecycle===true;
       const global=person.dept==='politie'&&person.canArchiveGlobally===true;
@@ -7084,6 +7091,22 @@ $('newForm').onsubmit=async event=>{
     feedback.scrollIntoView({block:'nearest'});
   }finally{btn.disabled=false}
 };
+async function voidErroneousIntake(person){
+ if(person.canVoidIntake!==true)return;
+ const reason=prompt('Motivering foutieve inschrijving (20–500 tekens):');
+ if(reason===null)return;
+ if(reason.trim().length<20||reason.trim().length>500)return notice('Geef een motivering van 20 tot 500 tekens.',true);
+ const id=prompt('Je wist uitsluitend '+person.call+' · '+person.name+' uit de personeelslijst, niet een echt dienstverband. Typ ter bevestiging exact het DC-ID '+person.discordId+'.');
+ if(id===null)return;
+ if(id.trim()!==person.discordId)return notice('DC-ID komt niet exact overeen. Niets gewijzigd.',true);
+ if(!confirm('Foutieve fiche '+person.call+' · '+person.name+' wissen? Het roepnummer wordt vrijgegeven; geen ontslag of archiefinschrijving. De technische audit blijft bewaard.'))return;
+ try{
+  await request('/api/personnel/politie/'+encodeURIComponent(person.discordId)+'/void-intake',{method:'POST',
+   body:{confirmDiscordId:id.trim(),expectedCall:person.call,reason:reason.trim()}});
+  selected=null;$('panel').hidden=true;await load();
+  notice('Foutieve fiche gewist uit de personeelslijst. Geen uitdiensttreding geregistreerd.');
+ }catch(e){notice('Fiche niet gewist: '+e.message,true)}
+}
 async function loadPersonnelLifecycle(p){
  const key=p.dept+':'+p.discordId;
  $('personnelLifecyclePanel').hidden=false;

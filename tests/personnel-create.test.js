@@ -256,7 +256,7 @@ function fakeCallStore(seed){
  const rows=new Map(Object.entries(seed));let seq=0,commits=0;
  const ref=path=>({path,id:path.split('/').pop(),collection:n=>collection(path+'/'+n)});
  const collection=path=>({path,doc:(id='auto'+(++seq))=>ref(path+'/'+id),
-  limit:()=>({query:path}),where:(key,op,value)=>({query:path,key,value})});
+  limit:()=>({query:path}),where:(key,op,value)=>({query:path,key,value,limit:()=>({query:path,key,value})})});
  const snap=(r,source=rows)=>({ref:r,id:r.id,exists:source.has(r.path),
   data:()=>source.get(r.path),get:k=>source.get(r.path)?.[k]});
  return {rows,commits:()=>commits,collection,
@@ -474,4 +474,52 @@ test('Manual personnel intake checks fresh FiveM thresholds; only verified OK/KL
  assert.equal(intakeEligibilityDecision({...args,actor:{...verified,discordId:id,uid:'discord:'+id},proof:low,overrideReason:reason}).status,403);
  assert.equal((await readIntakeEligibility(id,async()=>{throw Error('offline')},now)).eligible,null);
  assert.equal(validateNewPersonnel({...person,eligibilityOverrideReason:reason}).eligibilityOverrideReason,reason);
+});
+
+import {canOfferVoidIntake,validateVoidIntake,isUnchangedManualIntake,voidManualIntake} from '../src/personnel-erroneous-intake.js';
+test('Void erroneous manual intake only, not a resignation, preserving audit and correct separate identity',async()=>{
+ const id=person.discordId,key='politie_'+id,otherId='4444444444444444448',call='130';
+ const cadre={uid:'discord:111111111111111111',discordId:'111111111111111111',role:'officierenkader',
+  discordPoliceRank:'officierenkader',departments:['politie'],departmentRoles:{politie:'officierenkader'},
+  dossierNativeDepartments:['politie'],dossierAllowedDepartments:['politie']};
+ const intake={dept:'politie',discordId:id,call,rank:'Agent',name:'Test dubbel',
+  eventId:'cadre-'+id,observedAt:'2026-12-05T08:00:00Z',reason:'Foutieve manuele inschrijving'};
+ const db=fakeCallStore({});
+ assert.equal((await registerTemporaryIntake(db,intake,[],{cadre})).created,true);
+ const path='bpd_personnel_created/'+key,record=db.rows.get(path);
+ const subject=asCreatedPersonnel(record),reason='Foutief DC-ID; bestaande correcte personeelsfiche behouden.';
+ const input=validateVoidIntake({confirmDiscordId:id,expectedCall:call,reason},id);
+ assert.equal(canOfferVoidIntake(cadre,subject),true);
+ assert.equal(canOfferVoidIntake({...cadre,portalDeveloperReadOnly:true},subject),false);
+ assert.equal(canOfferVoidIntake({...cadre,discordPoliceRank:'middenkader'},subject),false);
+ assert.equal(canOfferVoidIntake(cadre,{...subject,call:'225'}),false);
+ assert.throws(()=>validateVoidIntake({confirmDiscordId:otherId,expectedCall:call,reason},id));
+ const correctPath='bpd_personnel_created/politie_'+otherId;
+ const correct={...record,discordId:otherId,call:'225',status:'Actief'};
+ db.rows.set(correctPath,correct);
+ const seed=Object.fromEntries(db.rows);
+ for(const [path,value] of [
+  ['bpd_cases/'+key+'/entries/observation',{type:'observatie',score:8}],
+  ['bpd_training/'+key+'/records/course',{result:'geslaagd'}],
+  ['bpd_discord_auth/'+id,{verifiedAt:Date.now()}],
+  ['bpd_case_links/'+key+'/entries/linked',{type:'observatie'}],
+  ['bpd_leave_requests/example',{personDiscordId:id}],
+  ['bpd_checkride_tracks/k9/evaluations/example',{subjectDiscordId:id}],
+  ['bpd_personnel_edits/'+key,{revision:1}]
+ ]){
+  const blocked=fakeCallStore({...seed,[path]:value});
+  await assert.rejects(()=>voidManualIntake(blocked,{actor:cadre,person:subject,input}));
+  assert.equal(blocked.commits(),0);
+ }
+ const result=await voidManualIntake(db,{actor:cadre,person:subject,input});
+ assert.equal(result.voided,true);
+ assert.equal(db.rows.get(path).state,'void');
+ assert.equal(asCreatedPersonnel(db.rows.get(path)),null);
+ assert.deepEqual(db.rows.get(correctPath),correct);
+ assert.equal(db.rows.has('bpd_personnel_lifecycle/'+key),false);
+ assert.equal(db.rows.has('bpd_personnel_call_claims/'+personnelCallClaimId('politie',call)),false);
+ const entry=[...db.rows].find(([k])=>k.startsWith('bpd_cases/'+key+'/entries/'))[1];
+ assert.equal(entry.status,'verwijderd');
+ assert.equal([...db.rows.keys()].filter(k=>k.startsWith('bpd_erroneous_intake_audit/')).length,1);
+ await assert.rejects(()=>voidManualIntake(db,{actor:cadre,person:subject,input}));
 });

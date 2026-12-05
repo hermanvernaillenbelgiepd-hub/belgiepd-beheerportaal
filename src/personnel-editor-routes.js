@@ -1,4 +1,5 @@
 import {getFirestore,FieldValue} from 'firebase-admin/firestore';
+import {canOfferVoidIntake,validateVoidIntake,voidManualIntake} from './personnel-erroneous-intake.js';
 import {readIntakeEligibility,intakeEligibilityDecision,canOverrideIntakeEligibility} from './personnel-intake-eligibility.js';
 import {discordBotToken} from './discord-bot-refresh.js';
 import {brusselsEventDate} from './personnel-event-date.js';
@@ -110,6 +111,7 @@ export function installPersonnelEditorRoutes(app,{requireUser,requireDossierUser
           rankDisplay:p.dept==='politie'?policeOfficialRankLabel(p.rank):p.rank,
           canOpenDossier,canManageLifecycle:canManagePersonnelLifecycle(req.bpd,p),
           canArchiveGlobally:canGloballyArchivePersonnel(req.bpd,p),
+          canVoidIntake:personnelCreationEnabled(process.env)&&!snapshot.stale&&canOfferVoidIntake(req.bpd,p),
           canPromote,nextPromotionRank:canPromote?nextPoliceRank(p.rank):null,
           canChangeRank:canChangePoliceGrade(req.bpd,p),
           canChangeAzlsFunction:azlsChangesEnabled()&&azlsFunctionChoices(req.bpd,p).length>0,
@@ -361,6 +363,19 @@ export function installPersonnelEditorRoutes(app,{requireUser,requireDossierUser
       });
       return res.status(201).json({created:true,pending,series:assignedSeries,internalId:pending?ref.id:null,
         discordId:proposed.discordId,dept:proposed.dept});
+    }catch(e){return safeResponse(res,e)}
+  });
+  // A mistaken initial registration is not an archive or a resignation.
+  app.post('/api/personnel/politie/:discordId/void-intake',requireDossierUser,async(req,res)=>{
+    if(!personnelCreationEnabled(process.env))return error(res,503,'Personeelsaanmaak is uitgeschakeld');
+    try{
+      const id=req.params.discordId,input=validateVoidIntake(req.body,id);
+      const snap=await getSnapshot({forceRefresh:true,includeArchived:true});
+      if(snap.stale||snap.source!=='firestore-primary')return error(res,503,'Actuele primaire personeelsbron vereist');
+      const matches=snap.data.filter(p=>p.personId===id);
+      if(matches.length!==1||!canOfferVoidIntake(req.bpd,matches[0]))
+        return error(res,403,'Geen eenduidige, bevoegde tijdelijke instroomfiche zonder andere diensten');
+      return res.json(await voidManualIntake(getFirestore(),{actor:req.bpd,person:matches[0],input}));
     }catch(e){return safeResponse(res,e)}
   });
   // A verified member with an existing exact Discord-ID match in Sheets or
