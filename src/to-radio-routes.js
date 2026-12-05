@@ -10,6 +10,14 @@ export function installTORadioRoutes(app,{
   requireUser,service=createSonoranRadioService(),store=null,now=Date.now,firestore=()=>getFirestore()
 }={}){
   const departures=new Map();
+  // Optional startup-only health check on isolated PREVIEW; no board writes,
+  // user data, URLs, credentials or response payloads are logged.
+  if(process.env.BPD_RADIO_SOURCE==='belgiepd'&&process.env.BPD_RADIO_APP_PROBE==='true'){
+    void service.read().then(r=>console.info('BelgiumPD radio probe:',JSON.stringify({
+      connected:r.connected,stale:r.stale,connectedCount:r.connectedCount,
+      inChannel:r.counts?.online,message:r.connected?null:r.message
+    }))).catch(()=>console.warn('BelgiumPD radio probe: failed'));
+  }
   // MAIN gebruikt een eigen naamcorrectieregister. Zelfs als TEST ooit
   // hetzelfde Firebase-project deelt, overschrijven beide omgevingen
   // elkaars Sonoran-weergavenamen en wijzigingslogs niet.
@@ -37,11 +45,11 @@ export function installTORadioRoutes(app,{
     if(!snapshot.connected||snapshot.stale)return {...snapshot,radioLabelWritesEnabled:false};
     if(!process.env.FIREBASE_PROJECT_ID)return {...snapshot,radioLabelWritesEnabled:false};
     const items=await cachedAliases();
-    return {...enrichRadioSnapshot(snapshot,items),radioLabelWritesEnabled:radioLabelWritesEnabled(process.env)};
+    return {...enrichRadioSnapshot(snapshot,items),radioLabelWritesEnabled:snapshot.source!=='belgiepd'&&radioLabelWritesEnabled(process.env)};
   }
   let pollJob=Promise.resolve(),lastObservedAt=0;
   const sync=async snapshot=>{
-    if(!snapshot?.connected||snapshot.stale||!snapshot.configured){
+    if(!snapshot?.connected||snapshot.stale||!snapshot.configured||snapshot.presenceAuthoritative===false){
       // A radio outage breaks the evidence chain; old absence timers may
       // not run across a failed Sonoran request.
       departures.clear();

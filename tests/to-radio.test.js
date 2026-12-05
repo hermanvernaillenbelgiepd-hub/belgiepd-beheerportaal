@@ -470,3 +470,40 @@ test('Rode bol met NB en koppelster behoudt radiobeschikbaarheid en ploegnummer'
   assert.equal(result.users[0].paired,true);
   assert.equal(result.users[0].number,'600');
 });
+
+test('BelgiumPD radio source uses the exact fixed endpoint and only active channels',async()=>{
+ const token='test-bpd-token',calls=[];
+ const env={...configuredEnv,BPD_RADIO_SOURCE:'belgiepd',BPD_APP_API_BEARER_TOKEN:token};
+ const service=createSonoranRadioService({env,fetchImpl:async(url,options)=>{
+  calls.push({url,options});return new Response(JSON.stringify({users:[
+   {name:'SANTO-930 | Test',channels:[{id:1,name:'Algemeen'}]},
+   {name:'AMB-123 | Test',channels:[{id:2,name:'Ambulance'}]},
+   {name:'SANTO-931 | Lobby',channels:[]}
+  ]}));
+ }});
+ const result=await service.read();
+ assert.equal(calls[0].url,'https://app.belgiepd.be/api/v1/sonoran-radio/users');
+ assert.equal(calls[0].options.headers.Authorization,'Bearer '+token);
+ assert.equal(calls[0].options.redirect,'error');
+ assert.equal(result.connected,true);assert.equal(result.source,'belgiepd');
+ assert.equal(result.connectedCount,3);assert.equal(result.counts.online,2);
+ assert.equal(result.notInChannel,1);
+ assert.equal(result.presenceAuthoritative,false);
+ assert.equal(result.users.every(u=>u.labelEditable===false),true);
+ assert.equal(result.users[0].number,'930');
+ assert.ok(!JSON.stringify(result).includes(token));
+ assert.ok(!JSON.stringify(result).includes(apiKey));
+});
+test('BelgiumPD unknown or null lists never masquerade as confirmed empty radio',async()=>{
+ for(const body of [{users:null},{},{users:[{name:'SANTO-930',channels:null}]},{users:[{name:'SANTO-930',channels:[{id:0,name:'invalid'}]}]}]){
+  const service=createSonoranRadioService({env:{BPD_RADIO_SOURCE:'belgiepd'},fetchImpl:async()=>new Response(JSON.stringify(body))});
+  const result=await service.read();assert.equal(result.connected,false);assert.equal(result.presenceAuthoritative,false);
+ }
+ let time=startTime,calls=0;
+ const service=createSonoranRadioService({env:{BPD_RADIO_SOURCE:'belgiepd'},now:()=>time,fetchImpl:async()=>{
+  calls++;return new Response(JSON.stringify(calls===1?{users:[{name:'SANTO-930',channels:[{id:1,name:'Radio'}]}]}:calls===2?{users:null}:{users:[]}));
+ }});
+ assert.equal((await service.read()).counts.online,1);time+=6000;
+ const stale=await service.read();assert.equal(stale.stale,true);assert.equal(stale.counts.online,1);
+ time+=6000;const empty=await service.read();assert.equal(empty.connected,true);assert.equal(empty.counts.online,0);
+});
