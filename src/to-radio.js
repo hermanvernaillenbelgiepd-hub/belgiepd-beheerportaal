@@ -3,7 +3,7 @@ import {TO_CATEGORIES} from './to-board-policy.js';
 import {radioMarkedUnavailable,stripRadioNBMarkers,radioMarkedPair,radioMarkedStreamer,stripRadioStreamerMarker} from '../public/to-radio-availability.js';
 
 const ORIGIN='https://api.sonoranradio.com';
-const BPD_RADIO_URL='https://app.belgiepd.be/api/v1/radio/users';
+const BPD_RADIO_URL='https://app.belgiepd.be/api/v1/sonoran-radio/users';
 // Servercache: maximaal één Sonoran API-aanvraag per vijf seconden,
 // ook bij meerdere open TO-vensters. Mislukte polls worden als stale gemarkeerd.
 const REFRESH_SECONDS=5;
@@ -267,7 +267,7 @@ export function createSonoranRadioService({env=process.env,fetchImpl=fetch,now=D
           // Security-safe production diagnostic: status code only; no keys, URLs, headers, payloads or identities.
           if(env.BPD_SONORAN_STATUS_DIAGNOSTIC==='true')console.warn('Radio HTTP status:',config.source,Number(response.status));
           if(response.status===401||response.status===403)failureMessage=config.source==='belgiepd'?'BelgiëPD-radio-API weigert toegang. Controleer de API-machtiging.':'Sonoran weigert de verbinding. Laat een beheerder de Community ID en API Key op de server controleren.';
-          else if(config.source==='belgiepd'&&response.status===404)failureMessage='BelgiëPD-radio-endpoint niet gevonden. Controleer /api/v1/radio/users.';
+          else if(config.source==='belgiepd'&&response.status===404)failureMessage='BelgiëPD-radio-endpoint niet gevonden. Controleer /api/v1/sonoran-radio/users.';
           else if(response.status===429)failureMessage='Sonoran ontvangt momenteel te veel aanvragen. Wacht even voordat je opnieuw ververst.';
           await response.body?.cancel?.().catch(()=>{});throw new Error('Radio request failed');
         }

@@ -482,7 +482,7 @@ test('BelgiumPD radio source uses the exact fixed endpoint and only active chann
   ]}));
  }});
  const result=await service.read();
- assert.equal(calls[0].url,'https://app.belgiepd.be/api/v1/radio/users');
+ assert.equal(calls[0].url,'https://app.belgiepd.be/api/v1/sonoran-radio/users');
  assert.equal(calls[0].options.headers.Authorization,'Bearer '+token);
  assert.equal(calls[0].options.redirect,'error');
  assert.equal(result.connected,true);assert.equal(result.source,'belgiepd');
